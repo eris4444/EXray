@@ -50,7 +50,7 @@ def compile_hev(abi, to):
     if not os.path.exists(src): subprocess.run(['git', 'clone', '-q', '--depth', '1', '--branch', HEV, '--recurse-submodules', '--shallow-submodules', 'https://github.com/heiher/hev-socks5-tunnel', src], check=True)
     have = subprocess.run(['git', '-C', src, 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
     if have != HEV_COMMIT: sys.exit('hev-socks5-tunnel %s is another commit: %s' % (HEV, have))
-    subprocess.run([ndk('ndk-build'), '-C', src, 'NDK_PROJECT_PATH=.', 'APP_BUILD_SCRIPT=Android.mk', 'NDK_APPLICATION_MK=Application.mk', 'APP_PLATFORM=android-24', 'APP_ABI=' + abi, 'hev-socks5-tunnel', '-j%d' % (os.cpu_count() or 2)], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([ndk('ndk-build'), '-C', src, 'NDK_PROJECT_PATH=.', 'APP_BUILD_SCRIPT=Android.mk', 'NDK_APPLICATION_MK=Application.mk', 'APP_PLATFORM=android-24', 'APP_ABI=' + abi, '-j%d' % (os.cpu_count() or 2)], check=True, stdout=subprocess.DEVNULL)
     os.makedirs(os.path.dirname(to), exist_ok=True); shutil.copy(os.path.join(src, 'libs', abi, 'libhev-socks5-tunnel.so'), to)
 
 
