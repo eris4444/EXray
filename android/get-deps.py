@@ -47,7 +47,7 @@ def compile_xray(to):
     if not os.path.exists(src): subprocess.run(['git', 'clone', '-q', '--depth', '1', '--branch', XRAY, 'https://github.com/XTLS/Xray-core', src], check=True)
     ndk = os.environ.get('ANDROID_NDK_LATEST_HOME') or os.environ['ANDROID_NDK_HOME']; cc = os.path.join(ndk, 'toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang')
     commit = subprocess.run(['git', '-C', src, 'rev-parse', '--short', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip(); os.makedirs(os.path.dirname(to), exist_ok=True)
-    subprocess.run(['go', 'build', '-o', to, '-trimpath', '-buildvcs=false', '-ldflags=-X github.com/xtls/xray-core/core.build=%s -s -w -buildid=' % commit, './main'], cwd=src, check=True, env=dict(os.environ, CGO_ENABLED='1', GOOS='android', GOARCH='arm', GOARM='7', CC=cc))
+    subprocess.run(['go', 'build', '-o', to, '-trimpath', '-buildvcs=false', '-ldflags=-X github.com/xtls/xray-core/core.build=%s -s -w -buildid= -checklinkname=0' % commit, './main'], cwd=src, check=True, env=dict(os.environ, CGO_ENABLED='1', GOOS='android', GOARCH='arm', GOARM='7', CC=cc))
 
 
 for abi in sys.argv[1:] or ['arm64-v8a', 'x86_64']:
