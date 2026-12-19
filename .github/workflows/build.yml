@@ -89,7 +89,9 @@ jobs:
       fail-fast: false
       matrix:
         api: [24, 26, 28, 34, 35]
-        include: [{ api: 24, cores: 2, ram: 2048M }] # its system image does not start with more
+        include:
+          - { api: 24, cores: 2, ram: 2048M } # its system image does not start with more
+          - { api: 34, gpu: swangle_indirect } # with swiftshader this emulator freezes in every other run, whatever the app does
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -110,7 +112,7 @@ jobs:
           cores: ${{ matrix.cores || 4 }}
           ram-size: ${{ matrix.ram || '4096M' }}
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
+          emulator-options: -no-window -gpu ${{ matrix.gpu || 'swiftshader_indirect' }} -no-snapshot -noaudio -no-boot-anim -camera-back emulated
           script: node tests/phone.mjs out/EXray-Android-*-x64.apk xray/xray out/phone
       - uses: actions/upload-artifact@v4
         if: always()
