@@ -2,7 +2,8 @@
 
 EXray itself is MIT licensed. The installer and the Android packages also contain the following separate works. The two
 cores are unmodified upstream builds that EXray starts as separate programs (`libxray.so` and `libsingbox.so` on Android).
-Xray has no 32-bit ARM build for Android, so that one is compiled from the unmodified source of the same version tag.
+Xray has no 32-bit ARM build for Android, and the package of
+hev-socks5-tunnel needs Android 10, so these are compiled from the unmodified source of their version tags.
 
 | Component | Licence | Source |
 | --- | --- | --- |

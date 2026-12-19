@@ -43,7 +43,6 @@
     <AndroidAsset Include="..\web\**\*" Link="Assets\web\%(RecursiveDir)%(Filename)%(Extension)" Exclude="..\web\img\*.ico" />
     <AndroidAsset Include="web\**\*" Link="Assets\web\%(RecursiveDir)%(Filename)%(Extension)" />
     <AndroidAsset Include="deps\lists\*.dat" Link="Assets\lists\%(Filename)%(Extension)" />
-    <AndroidLibrary Include="deps\hev-socks5-tunnel.aar" Bind="false" />
     <AndroidNativeLibrary Include="deps\arm64-v8a\*.so" Abi="arm64-v8a" Condition="'$(RuntimeIdentifier)' == 'android-arm64'" />
     <AndroidNativeLibrary Include="deps\armeabi-v7a\*.so" Abi="armeabi-v7a" Condition="'$(RuntimeIdentifier)' == 'android-arm'" />
     <AndroidNativeLibrary Include="deps\x86_64\*.so" Abi="x86_64" Condition="'$(RuntimeIdentifier)' == 'android-x64'" />

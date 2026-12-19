@@ -1,8 +1,8 @@
 """Downloads the pinned cores for Android into android/deps. Every file is checked against the checksum written here.
 usage: python3 android/get-deps.py [arm64-v8a x86_64 armeabi-v7a]     (default: the first two)
 
-There is no Xray build for 32-bit ARM, so that one is compiled from the tagged source. It needs Go, git and the Android NDK
-(ANDROID_NDK_HOME or ANDROID_NDK_LATEST_HOME)."""
+Two things are compiled from the tagged source, which needs git and the Android NDK (ANDROID_NDK_HOME or ANDROID_NDK_LATEST_HOME) on Linux:
+hev-socks5-tunnel, because its own package only loads on Android 10 and newer, and Xray for 32-bit ARM, which has no build (needs Go too)."""
 import hashlib, io, os, shutil, subprocess, sys, tarfile, time, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, 'deps'); KEEP = os.path.join(OUT, 'download')
@@ -15,8 +15,8 @@ FILES = {
     'sing-arm64.tar.gz': (S + 'arm64.tar.gz', 'f0ba978bec169b8b1672c5c184915cf56de5f74507198c539866fe85048f0386'),
     'sing-amd64.tar.gz': (S + 'amd64.tar.gz', 'c5fad0696b9312513ecb9c1b123a361af08ad1412f2a5f222ce5d0052dec4b66'),
     'sing-arm.tar.gz': (S + 'arm.tar.gz', '8803edac1d35141cc84b8c0b138195f03f0c38cb82215dd37d9554ee6507405d'),
-    'hev.aar': ('https://github.com/heiher/hev-socks5-tunnel/releases/download/%s/hev-socks5-tunnel.aar' % HEV, '1bbdf035cf1185bcff63a3c8396b4949cff8cf385023d3f4d16dff786902ad34'),
 }
+HEV_COMMIT = '74a76b9eca60f34b72f333f8664d353a0c9adf20'
 NAMES = {'arm64-v8a': 'arm64', 'x86_64': 'amd64', 'armeabi-v7a': 'arm'}
 
 
@@ -40,12 +40,26 @@ def put(data, *to):
     f = os.path.join(OUT, *to); os.makedirs(os.path.dirname(f), exist_ok=True); open(f, 'wb').write(data)
 
 
+def ndk(*p): return os.path.join(os.environ.get('ANDROID_NDK_LATEST_HOME') or os.environ['ANDROID_NDK_HOME'], *p)
+
+
+def compile_hev(abi, to):
+    """The packet tunnel for Android 7. Its sources keep the Java class name hev.htproxy.TProxyService (android/src/TProxyService.java)."""
+    if os.path.exists(to): return
+    src = os.path.join(KEEP, 'hev-src-' + HEV)
+    if not os.path.exists(src): subprocess.run(['git', 'clone', '-q', '--depth', '1', '--branch', HEV, '--recurse-submodules', '--shallow-submodules', 'https://github.com/heiher/hev-socks5-tunnel', src], check=True)
+    have = subprocess.run(['git', '-C', src, 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+    if have != HEV_COMMIT: sys.exit('hev-socks5-tunnel %s is another commit: %s' % (HEV, have))
+    subprocess.run([ndk('ndk-build'), '-C', src, 'NDK_PROJECT_PATH=.', 'APP_BUILD_SCRIPT=Android.mk', 'NDK_APPLICATION_MK=Application.mk', 'APP_PLATFORM=android-24', 'APP_ABI=' + abi, 'hev-socks5-tunnel', '-j%d' % (os.cpu_count() or 2)], check=True, stdout=subprocess.DEVNULL)
+    os.makedirs(os.path.dirname(to), exist_ok=True); shutil.copy(os.path.join(src, 'libs', abi, 'libhev-socks5-tunnel.so'), to)
+
+
 def compile_xray(to):
     """Xray for 32-bit ARM, built the way its own release workflow builds the other Android versions."""
     if os.path.exists(to): return
     src = os.path.join(KEEP, 'xray-src-' + XRAY)
     if not os.path.exists(src): subprocess.run(['git', 'clone', '-q', '--depth', '1', '--branch', XRAY, 'https://github.com/XTLS/Xray-core', src], check=True)
-    ndk = os.environ.get('ANDROID_NDK_LATEST_HOME') or os.environ['ANDROID_NDK_HOME']; cc = os.path.join(ndk, 'toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang')
+    cc = ndk('toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang')
     commit = subprocess.run(['git', '-C', src, 'rev-parse', '--short', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip(); os.makedirs(os.path.dirname(to), exist_ok=True)
     subprocess.run(['go', 'build', '-o', to, '-trimpath', '-buildvcs=false', '-ldflags=-X github.com/xtls/xray-core/core.build=%s -s -w -buildid= -checklinkname=0' % commit, './main'], cwd=src, check=True, env=dict(os.environ, CGO_ENABLED='1', GOOS='android', GOARCH='arm', GOARM='7', CC=cc))
 
@@ -55,7 +69,7 @@ for abi in sys.argv[1:] or ['arm64-v8a', 'x86_64']:
     if n == 'arm': compile_xray(os.path.join(OUT, abi, 'libxray.so'))
     else: put(zipfile.ZipFile(get('xray-%s.zip' % n)).read('xray'), abi, 'libxray.so')
     with tarfile.open(get('sing-%s.tar.gz' % n)) as t: put(t.extractfile(next(m for m in t if m.name.endswith('/sing-box'))).read(), abi, 'libsingbox.so')
+    compile_hev(abi, os.path.join(OUT, abi, 'libhev-socks5-tunnel.so'))
     print(abi, {f: os.path.getsize(os.path.join(OUT, abi, f)) for f in os.listdir(os.path.join(OUT, abi))})
 with zipfile.ZipFile(get('xray-arm64.zip')) as z:
     for f in ('geoip.dat', 'geosite.dat'): put(z.read(f), 'lists', f)
-shutil.copy(get('hev.aar'), os.path.join(OUT, 'hev-socks5-tunnel.aar'))
