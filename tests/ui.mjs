@@ -10,6 +10,15 @@ const ps = c => execFileSync('powershell', ['-NoProfile', '-Command', c], { enco
 const INET = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings', UN = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EXray'; const running = n => ps(`@(Get-CimInstance Win32_Process | ? { $_.ExecutablePath -like '${dir}\\*${n}' }).Count`);
 const curl = (...a) => spawnSync('curl.exe', ['-s', '-o', 'NUL', '-w', '%{http_code}', '-m', '25', ...a], { encoding: 'utf8' }).stdout;
 
+// a real browser with a profile of its own; h3 counts the answers that came over QUIC
+async function browser() {
+  const exe = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(f => fs.existsSync(f)), dbg = 9555, c = spawn(exe, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + path.join(tmp, 'browser'), '--remote-debugging-port=' + dbg, 'about:blank'], { stdio: 'ignore' }); let t;
+  for (let i = 0; i < 100 && !t; i++) { try { t = (await (await fetch(`http://127.0.0.1:${dbg}/json`)).json()).find(x => x.type === 'page'); } catch { } if (!t) await sleep(200); } if (!t) throw new Error('The browser did not start');
+  const ws = new WebSocket(t.webSocketDebuggerUrl), w = new Map(), b = { h3: 0, last: null }; let n = 0, shown; await new Promise(r => ws.onopen = r); const send = (method, params = {}) => new Promise(r => { const id = ++n; w.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
+  ws.onmessage = e => { const d = JSON.parse(e.data); if (d.id) { w.get(d.id)?.(d.result); w.delete(d.id); } else if (d.method === 'Network.responseReceived') { if (d.params.response.protocol === 'h3') b.h3++; } else if (d.method === 'Page.domContentEventFired') shown?.(true); }; await send('Network.enable'); await send('Page.enable');
+  b.open = async url => { const t0 = Date.now(), l = new Promise(r => shown = r), r = await send('Page.navigate', { url }), done = r?.errorText || await Promise.race([l, sleep(30000)]); return b.last = { url, ms: Date.now() - t0, error: r?.errorText || (done ? '' : 'timeout') }; }; b.close = () => { send('Browser.close'); setTimeout(() => c.kill(), 1500); }; return b;
+}
+
 // ---------- servers to connect to ----------
 const U = 'b831381d-6324-4d53-ad4f-8cda48b30811', local = (port, protocol, settings, streamSettings) => ({ listen: '127.0.0.1', port, protocol, settings, streamSettings });
 fs.writeFileSync(path.join(tmp, 'server.json'), JSON.stringify({
@@ -116,7 +125,11 @@ async function main() {
   // Windows itself reports a refused UDP packet; Node hides that. Any QUIC server answers this packet of an unknown version.
   const udp = port => { const [r, ms] = ps(`$u = New-Object Net.Sockets.UdpClient; $u.Connect('1.1.1.1', ${port}); $u.Client.ReceiveTimeout = 5000; $q = New-Object byte[] 1200; $q[0] = 0xc0; $q[1] = 0x1a; $q[2] = 0x2a; $q[3] = 0x3a; $q[4] = 0x4a; $q[5] = 8; $q[14] = 8; $w = [Diagnostics.Stopwatch]::StartNew(); [void]$u.Send($q, 1200); $e = $null; try { [void]$u.Receive([ref]$e); 'answer' } catch { $_.Exception.InnerException.SocketErrorCode }; $w.ElapsedMilliseconds`).split(/\s+/); return [r, +ms]; };
   await p.ev(`call('import',{text:${JSON.stringify(JSON.stringify(JSONS[0]))}})`); const plain = await p.until(`S.servers.findIndex(s=>s.name==='Bare ws')+1`, 4000) - 1; ok('(a no-TLS JSON server is there)', plain >= 0); await connect(plain); const bs = await p.ev('S.state'); ok('TUN with a server without TLS', bs.state === 'on' && bs.core === 'sing-box' && bs.ping > 0 && bare() === '204', bs);
-  const q1 = udp(443); ok('QUIC is refused at once', q1[0] === 'ConnectionReset' && q1[1] < 1000, q1); await p.ev(`call('settings',{blockQuic:false})`); await p.until(`S.state.state==='on'&&S.state.ping>0`); const q2 = udp(443); ok('and passes when allowed', q2[0] === 'answer', q2); await p.ev(`call('settings',{blockQuic:true})`); await p.until(`S.state.state==='on'&&S.state.ping>0`);
+  const quic = async on => { const t = await p.ev('S.state.since'); await p.ev(`call('settings',{blockQuic:${!on}})`); await p.until(`S.state.state==='on'&&S.state.since!==${t}&&S.state.ping>0`); };
+  // the Windows firewall keeps the refusal from programs, so they see silence: what counts is that a browser that knows a site speaks QUIC still opens it quickly
+  const q1 = udp(443); ok('QUIC does not pass', q1[0] !== 'answer', q1); await quic(true); const q2 = udp(443); ok('and passes when allowed', q2[0] === 'answer', q2);
+  const b = await browser(); for (let i = 0; i < 4 && !b.h3; i++) await b.open('https://www.google.com/?q=' + i); ok('(the browser uses QUIC when allowed)', b.h3 > 0, b.last); await quic(false); b.h3 = 0;
+  for (const u of ['https://www.google.com/?q=a', 'https://www.google.com/?q=b', 'https://www.youtube.com/', 'https://www.cloudflare.com/']) { const r = await b.open(u); console.log('      ' + u + ' ' + r.ms + ' ms'); ok('a browser opens ' + new URL(u).host + ' without QUIC', !r.error && r.ms < 8000, r); } ok('over TCP', b.h3 === 0, b.h3); b.close();
   await connect(1); ok('switching servers keeps the card', (await p.ev('S.state.state')) === 'on' && bare() === '204'); await p.ev(`call('disconnect')`); for (let i = 0; i < 20 && cards() !== '0'; i++) await sleep(250); ok('network card gone', cards() === '0'); ok('direct internet works again', bare() === '204');
 
   // ---------- pictures, languages, themes ----------
