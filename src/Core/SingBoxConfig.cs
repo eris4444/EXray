@@ -154,14 +154,13 @@ namespace EXray.Core
                 foreach (Rule r in set.rules.Where(x => x.enabled && x.outbound != "proxy"))
                 {
                     List<string> names = Util.Split(r.process); if (names.Count == 0 || Util.Split(r.domains).Count + Util.Split(r.ips).Count > 0) continue;
-                    var o = new JObj { { "process_name", new JArr(names.Select(x => x.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? x : x + ".exe")) } };
+                    var o = new JObj { { "process_name", new JArr(names.Select(Exe)) } };
                     if (r.network == "tcp" || r.network == "udp") o["network"] = r.network;
                     AddPorts(o, r.ports);
                     if (r.outbound == "block") o["action"] = "reject"; else o["outbound"] = "direct";
                     rules.Add(o);
                 }
-            // Answered at once here, so browsers go on with TCP instead of waiting for a reply.
-            if (set.blockQuic) rules.Add(new JObj { { "network", "udp" }, { "port", 443 }, { "action", "reject" }, { "no_drop", true } });
+            if (set.blockQuic) rules.Insert(1, NoQuic(set));
             return new JObj
             {
                 { "log", Log("warning") },
@@ -175,6 +174,19 @@ namespace EXray.Core
                 { "route", new JObj { { "rules", rules }, { "final", "proxy" }, { "auto_detect_interface", true }, { "default_domain_resolver", "local" } } }
             };
         }
+
+        /// <summary>
+        /// Refuses QUIC before anything is read from the connection. Only there does sing-box answer "port unreachable", which makes
+        /// browsers go on with TCP at once; later it would just fall silent. The local network and programs sent past the server keep it.
+        /// </summary>
+        static JObj NoQuic(Settings set)
+        {
+            var all = JArr.Of(new JObj { { "network", "udp" }, { "port", 443 } }); if (set.bypassLan) all.Add(new JObj { { "ip_is_private", true }, { "invert", true } });
+            var past = set.routing == "global" ? new List<string>() : set.rules.Where(x => x.enabled && x.outbound == "direct" && x.network != "tcp" && Util.Split(x.domains).Count + Util.Split(x.ips).Count == 0).SelectMany(x => Util.Split(x.process)).ToList();
+            if (past.Count > 0) all.Add(new JObj { { "process_name", new JArr(past.Select(Exe)) }, { "invert", true } });
+            return new JObj { { "type", "logical" }, { "mode", "and" }, { "rules", all }, { "action", "reject" }, { "no_drop", true } };
+        }
+        static object Exe(string name) { return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name : name + ".exe"; }
 
         static void AddPorts(JObj o, string ports)
         {
