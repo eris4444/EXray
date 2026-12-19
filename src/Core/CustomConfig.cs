@@ -11,7 +11,7 @@ namespace EXray.Core
     /// </summary>
     public static class CustomConfig
     {
-        const string DirectTag = "exray-direct";
+        const string DirectTag = "exray-direct", BlockTag = "exray-block";
         sealed class Out { public JObj Json; public Server Server; public Plan Plan; public string Via = ""; }
 
         /// <summary>The most local ports a configuration can need besides its own.</summary>
@@ -43,6 +43,9 @@ namespace EXray.Core
             o["metrics"] = new JObj { { "tag", "metrics" }, { "listen", "127.0.0.1:" + c.MetricsPort } };
             JObj pol = o.Obj("policy") ?? new JObj(); pol["system"] = policy; o["policy"] = pol;
 
+            // QUIC over a proxy that itself runs on TCP is slow, and many servers pass it only in part, which leaves browsers waiting.
+            // Most configurations refuse it with "xudpProxyUDP443", a setting that is lost when an outbound moves to sing-box.
+            bool noQuic = set.blockQuic; JArr local = new JArr(inbounds.Objects().Select(x => (object)x.Str("tag")));
             int n = 0; bool direct = false; var rules = new JArr(); List<Out> outs = Read(o);
             if (outs.Count > 0) c.Plain = Plan.Unencrypted(outs[0].Server);
             foreach (Out x in outs)
@@ -50,7 +53,7 @@ namespace EXray.Core
                 bool bare = Plan.Bare(x.Server), blind = Plan.Blind(x.Server);
                 if (Moves(x) && (bare || blind || Plan.NoCipher(x.Server)))
                 {
-                    int port = c.NextPort(n++); c.Side(x.Server, port);
+                    int port = c.NextPort(n++); c.Side(x.Server, port); noQuic |= RefusesQuic(x.Json.Obj("mux"));
                     foreach (string k in new[] { "streamSettings", "mux", "proxySettings", "sendThrough" }) x.Json.Remove(k);
                     x.Json["protocol"] = "socks"; x.Json["settings"] = new JObj { { "servers", JArr.Of(new JObj { { "address", "127.0.0.1" }, { "port", port } }) } };
                     continue;
@@ -68,6 +71,11 @@ namespace EXray.Core
                 rules.Add(new JObj { { "type", "field" }, { "inboundTag", JArr.Of(rt) }, { "outboundTag", Util.First(x.Via, DirectTag) } }); direct |= x.Via == "";
             }
             if (direct) o.Arr("outbounds").Add(new JObj { { "tag", DirectTag }, { "protocol", "freedom" }, { "settings", new JObj() } });
+            if (noQuic)
+            {
+                rules.Add(new JObj { { "type", "field" }, { "inboundTag", local }, { "network", "udp" }, { "port", "443" }, { "outboundTag", BlockTag } });
+                JArr all = o.Arr("outbounds"); if (all != null && all.Count > 0) all.Add(new JObj { { "tag", BlockTag }, { "protocol", "blackhole" } }); else rules.RemoveAt(rules.Count - 1);
+            }
             if (rules.Count > 0)
             {
                 JObj r = o.Obj("routing") ?? new JObj(); JArr own = r.Arr("rules"); if (own != null) rules.AddRange(own);
@@ -75,6 +83,9 @@ namespace EXray.Core
             }
             return o;
         }
+
+        /// <summary>With mux on, Xray refuses UDP to port 443 unless the configuration allows it.</summary>
+        static bool RefusesQuic(JObj mux) { return mux != null && mux.Bool("enabled") && (mux.Str("xudpProxyUDP443") == "" || mux.Str("xudpProxyUDP443") == "reject"); }
 
         /// <summary>The relay changes the address, so a name that was taken from the address has to be written down.</summary>
         static void KeepHost(Out x)

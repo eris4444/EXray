@@ -23,7 +23,7 @@ namespace EXray.App
         public Store(string dir)
         {
             this.dir = dir; Directory.CreateDirectory(dir);
-            JObj s = Load("settings.json"); if (s != null) Set = Json.To<Settings>(s);
+            JObj s = Load("settings.json"); if (s != null) Set = Json.To<Settings>(s); if (Set.Upgrade()) SettingsChanged();
             JObj d = Load("servers.json"); if (d != null) ReadData(d);
             timer.Tick += (a, b) => Flush();
         }
@@ -68,7 +68,7 @@ namespace EXray.App
         public void RestoreBackup(JObj o)
         {
             if (o.Arr("servers") == null) throw new FormatException("This file is not an EXray backup");
-            ReadData(o); if (o.Obj("settings") != null) { Settings n = Json.To<Settings>(o.Obj("settings")); n.winW = Set.winW; n.winH = Set.winH; n.winX = Set.winX; n.winY = Set.winY; n.winMax = Set.winMax; Set = n; SettingsChanged(); }
+            ReadData(o); if (o.Obj("settings") != null) { Settings n = Json.To<Settings>(o.Obj("settings")); n.winW = Set.winW; n.winH = Set.winH; n.winX = Set.winX; n.winY = Set.winY; n.winMax = Set.winMax; n.Upgrade(); Set = n; SettingsChanged(); }
             ServersChanged();
         }
         public Server Find(string id) { return Servers.FirstOrDefault(x => x.id == id); }

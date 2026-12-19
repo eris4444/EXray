@@ -1,7 +1,7 @@
 // Installs EXray, drives its real window over the DevTools protocol, checks the Windows proxy and TUN, then removes it.
 // It changes this computer (installs, switches the proxy, adds a network card): meant for CI.
 //   node tests/ui.mjs out/EXray-Setup-x.y.z.exe <screenshot folder>
-import { execFileSync, spawn, spawnSync } from 'child_process'; import http from 'http'; import fs from 'fs'; import path from 'path';
+import { execFileSync, spawn, spawnSync } from 'child_process'; import dgram from 'dgram'; import http from 'http'; import fs from 'fs'; import path from 'path';
 if (!process.env.CI) { console.error('This test installs EXray and changes the Windows proxy. Set CI=1 to run it anyway.'); process.exit(2); }
 const setup = path.resolve(process.argv[2]), shots = path.resolve(process.argv[3] || 'out/shots'); fs.mkdirSync(shots, { recursive: true });
 const PORT = 9333, dir = path.join(process.env.LOCALAPPDATA, 'Programs', 'EXray'), exe = path.join(dir, 'EXray.exe'), data = path.join(process.env.APPDATA, 'EXray'), core = path.join(dir, 'core', 'xray.exe'), tmp = fs.mkdtempSync(path.join(process.env.TEMP, 'exray-test-'));
@@ -31,7 +31,7 @@ http.createServer((q, r) => {
   if (q.url.startsWith('/bad')) { r.writeHead(403); return r.end(); }
   if (q.url.startsWith('/json')) { r.writeHead(200, { 'subscription-userinfo': 'upload=0; download=1000; total=0; expire=0' }); return r.end(JSON.stringify(JSONS)); }
   r.writeHead(200, { 'subscription-userinfo': `upload=3000000000; download=41000000000; total=100000000000; expire=${Math.floor(Date.now() / 1000) + 86400 * 17}`, 'profile-title': 'base64:' + b64('ERIS') }); r.end(b64((q.url.startsWith('/many') ? many : L).join('\n')));
-}).listen(31010, '127.0.0.1');
+}).listen(31010, '127.0.0.1'); const alien = http.createServer((q, r) => r.end('function FindProxyForURL(){return "DIRECT"}')).listen(4444, '127.0.0.1'); // stands for the proxy of another program
 
 // ---------- the window ----------
 let p; const errors = [];
@@ -103,12 +103,20 @@ async function main() {
   // ---------- Windows proxy ----------
   const other = `[void][Reflection.Assembly]::LoadFrom('${exe}'); $s = New-Object EXray.Sys.SystemProxy '${tmp}'; `; await p.ev(`call('disconnect')`); ps(other + '$s.Set(4444)'); ok('(another program has set a proxy)', /4444/.test(reg(INET, 'ProxyServer')), reg(INET, 'ProxyServer'));
   await p.ev(`call('settings',{mode:'system'})`); await connect(0); ok('Windows proxy on', reg(INET, 'ProxyEnable') === '1' && /20808/.test(reg(INET, 'ProxyServer')), reg(INET, 'ProxyServer')); await p.ev('S.activity.length=0'); ok('programs use it', ps(`(Invoke-WebRequest -UseBasicParsing ${test204}).StatusCode`) === '204'); ok('and show up in the activity list', await p.until(`S.activity.some(a=>/powershell/i.test(a.app))`, 4000), await p.ev(`S.activity`));
-  await p.ev(`call('disconnect')`); ok('the earlier proxy is back', /4444/.test(reg(INET, 'ProxyServer')), reg(INET, 'ProxyServer')); ps(other + '$s.Restore()');
+  await p.ev(`call('disconnect')`); ok('the earlier proxy is back', /4444/.test(reg(INET, 'ProxyServer')), reg(INET, 'ProxyServer')); 
+  // full tunnel beside the PAC file of another program: off while the tunnel is up, back afterwards, and not put back once that program is gone
+  const pac = () => reg(INET, 'AutoConfigURL') || ''; ps(other + `$s.Restore(); $n = New-Object EXray.Sys.SystemProxy+State; $n.flags = 5; $n.pac = 'http://127.0.0.1:4444/pac'; [EXray.Sys.SystemProxy]::Write($n)`); ok('(another program has set a PAC file)', /4444/.test(pac()), pac());
+  await p.ev(`call('settings',{mode:'tun'})`); await connect(0); ok('the tunnel turns the PAC file off', !/4444/.test(pac()), pac()); await connect(1); ok('and keeps it off', !/4444/.test(pac()), pac()); await p.ev(`call('disconnect')`); ok('it is back afterwards', /4444/.test(pac()), pac());
+  await connect(0); alien.close(); alien.closeAllConnections(); await sleep(300); await p.ev(`call('disconnect')`); ok('a dead proxy is not put back', !/4444/.test(pac()) && reg(INET, 'ProxyEnable') !== '1', pac());
 
   // ---------- TUN ----------
   const bare = () => curl('--noproxy', '*', ...test204), cards = () => ps(`@(Get-NetAdapter -Name EXray -ErrorAction SilentlyContinue).Count`);
   await p.ev(`call('settings',{mode:'tun'})`); await connect(0); const st = await p.ev('S.state'); ok('TUN connects', st.state === 'on' && st.ping > 0, st); ok('network card exists', cards() === '1'); await p.ev('S.activity.length=0'); const code = bare(); ok('a program without proxy settings works', code === '204', code); ok('through the tunnel', await p.until(`S.activity.some(a=>a.net==='tcp'&&a.out==='proxy')`, 4000), await p.ev(`S.activity`));
-  ok('names resolve inside', ps(`@(Resolve-DnsName www.cloudflare.com -Type A -ErrorAction SilentlyContinue).Count -gt 0`) === 'True'); await connect(1); ok('switching servers keeps the card', (await p.ev('S.state.state')) === 'on' && bare() === '204'); await p.ev(`call('disconnect')`); for (let i = 0; i < 20 && cards() !== '0'; i++) await sleep(250); ok('network card gone', cards() === '0'); ok('direct internet works again', bare() === '204');
+  ok('names resolve inside', ps(`@(Resolve-DnsName www.cloudflare.com -Type A -ErrorAction SilentlyContinue).Count -gt 0`) === 'True'); // no TLS in a complete configuration, the kind that runs through sing-box
+  const udp = port => new Promise(r => { const u = dgram.createSocket('udp4'), end = v => { clearTimeout(t); try { u.close(); } catch { } r(v); }, t = setTimeout(() => end('silence'), 5000); u.on('message', () => end('answer')); u.on('error', e => end(e.code)); u.connect(port, '1.1.1.1', () => { const q = Buffer.alloc(1200); q[0] = 0xc0; q.writeUInt32BE(0x1a2a3a4a, 1); q[5] = 8; q[14] = 8; u.send(q); setTimeout(() => { try { u.send(q); } catch { } }, 700); }); });
+  await p.ev(`call('import',{text:${JSON.stringify(JSON.stringify(JSONS[0]))}})`); const plain = await p.until(`S.servers.findIndex(s=>s.name==='Bare ws')+1`, 4000) - 1; ok('(a no-TLS JSON server is there)', plain >= 0); await connect(plain); const bs = await p.ev('S.state'); ok('TUN with a server without TLS', bs.state === 'on' && bs.core === 'sing-box' && bs.ping > 0 && bare() === '204', bs);
+  const q1 = await udp(443); ok('QUIC is refused at once', /ECONN/.test(q1), q1); await p.ev(`call('settings',{blockQuic:false})`); await p.until(`S.state.state==='on'&&S.state.ping>0`); const q2 = await udp(443); ok('and passes when allowed', q2 === 'answer', q2); await p.ev(`call('settings',{blockQuic:true})`); await p.until(`S.state.state==='on'&&S.state.ping>0`);
+  await connect(1); ok('switching servers keeps the card', (await p.ev('S.state.state')) === 'on' && bare() === '204'); await p.ev(`call('disconnect')`); for (let i = 0; i < 20 && cards() !== '0'; i++) await sleep(250); ok('network card gone', cards() === '0'); ok('direct internet works again', bare() === '204');
 
   // ---------- pictures, languages, themes ----------
   await p.ev(`call('settings',{mode:'system'})`); await connect(1); await p.page('home'); const load = spawn('curl.exe', ['-s', '-o', 'NUL', '-x', 'http://127.0.0.1:20808', '--limit-rate', '9M', '-m', '60', 'https://speed.cloudflare.com/__down?bytes=90000000'], { stdio: 'ignore' }); await sleep(9000); await p.shot('05-home'); for (const x of ['routing', 'activity', 'settings']) { await p.page(x); await sleep(200); await p.shot('06-' + x); }

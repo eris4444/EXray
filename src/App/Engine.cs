@@ -83,7 +83,8 @@ namespace EXray.App
 
             if (set.mode == "tun")
             {
-                try { proxy.Restore(); } catch (IOException) { }
+                // Another program's proxy would take the browsers past the tunnel, or into nothing once that program is closed.
+                try { proxy.Clear(); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.ComponentModel.Win32Exception) { Say("The Windows proxy setting could not be changed: " + e.Message); }
                 JObj t = SingBoxConfig.Tun(set, c, new[] { paths.Xray, paths.SingBox }); string key = Json.Write(t);
                 if (!tun.Running || tunKey != key) { tunKey = ""; await tun.Start(t, ct); tunKey = key; }
             }

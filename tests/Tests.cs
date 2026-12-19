@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using EXray.Core;
@@ -46,6 +47,7 @@ static class Tests
         var s = new Settings { port = 1234, lang = "fa" }; s.rules.Add(new Rule { name = "r", domains = "a.com" });
         Settings t = Json.To<Settings>(Json.ParseObj(Json.Write(s)));
         Eq("map port", 1234, t.port); Eq("map rules", "a.com", t.rules[0].domains); Eq("map default", "system", t.mode);
+        Settings old = Json.To<Settings>(Json.ParseObj("{\"blockQuic\":false}")); Eq("old settings block QUIC once", true, old.Upgrade() && old.blockQuic && !old.Upgrade()); Settings kept = Json.To<Settings>(Json.ParseObj("{\"blockQuic\":false,\"rev\":1}")); kept.Upgrade(); Eq("a choice is kept", false, kept.blockQuic);
         Eq("map bad type keeps default", 20808, Json.To<Settings>(Json.ParseObj("{\"port\":\"abc\",\"rules\":5}")).port);
         Check("pretty parses", Json.Write(Json.ParseObj(Json.Write(s, true))) == Json.Write(s));
     }
@@ -196,6 +198,31 @@ static class E2E
     }
 
     /// <summary>Runs one server again with full logs, so a failure in CI explains itself.</summary>
+    /// <summary>UDP through a no-TLS server of a complete configuration: port 443 only where QUIC is allowed, every other port always.</summary>
+    static async Task<string> Quic443(Paths paths, string work, Server s, string how, int web, string core)
+    {
+        s = s.Copy(); if (how == "refused by the configuration") { string r = s.raw; s.raw = Regex.Replace(r, "\"mux\":\\s*\\{[^}]*\\}", "\"mux\":{\"enabled\":true,\"concurrency\":8,\"xudpProxyUDP443\":\"reject\"}"); if (r == s.raw) return "mux not found"; }
+        var set = new Settings { blockQuic = how == "blocked" }; var pp = Net.FreePorts(3); var ctx = new RunContext { MixedPort = pp[0], MetricsPort = pp[1], SingBoxPort = pp[2], Spare = Net.FreePorts(CustomConfig.PortsNeeded(s)) }; var procs = new List<CoreProcess>();
+        using (var echo = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, web)))
+            try
+            {
+                var _ = Task.Run(async () => { try { while (true) { var d = await echo.ReceiveAsync(); await echo.SendAsync(d.Buffer, d.Buffer.Length, d.RemoteEndPoint); } } catch (ObjectDisposedException) { } catch (System.Net.Sockets.SocketException) { } });
+                JObj cfg = XrayConfig.Build(s, set, ctx); string f = Path.Combine(work, "quic.json"), g = Path.Combine(work, "quicsb.json"); File.WriteAllText(f, Json.Write(cfg, true)); File.WriteAllText(g, Json.Write(SingBoxConfig.Build(ctx.SideServers, ctx.SidePorts, set, ctx, "warning")));
+                procs.Add(CoreProcess.Start(paths.SingBox, "run -c \"" + g + "\"", core)); await procs[0].WaitReady(ctx.SidePorts.Last(), CancellationToken.None); procs.Add(CoreProcess.Start(paths.Xray, "run -c \"" + f + "\"", core)); await procs[1].WaitReady(pp[0], CancellationToken.None);
+                Func<int, Task<bool>> ask = async port =>
+                {
+                    // a socket of its own for each address, as browsers do: Xray chooses the way once per socket
+                    using (var ctl = new System.Net.Sockets.TcpClient()) using (var u = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+                    {
+                    await ctl.ConnectAsync(IPAddress.Loopback, pp[0]); var n = ctl.GetStream(); var b = new byte[64]; await n.WriteAsync(new byte[] { 5, 1, 0 }, 0, 3); await n.ReadAsync(b, 0, 64); await n.WriteAsync(new byte[] { 5, 3, 0, 1, 0, 0, 0, 0, 0, 0 }, 0, 10); await n.ReadAsync(b, 0, 64); int relay = b[8] << 8 | b[9];
+                    byte[] q = { 0, 0, 0, 1, 203, 0, 113, 7, (byte)(port >> 8), (byte)port, 1, 2, 3 }; for (int i = 0; i < 3; i++) { await u.SendAsync(q, q.Length, new IPEndPoint(IPAddress.Loopback, relay)); for (int k = 0; k < 10; k++) { await Task.Delay(100); if (u.Available > 0) { IPEndPoint from = null; byte[] a = u.Receive(ref from); return a.Length > 3 && a[a.Length - 1] == 3; } } } return false;
+                    }
+                };
+                bool other = await ask(8443), quic = await ask(443); return !other ? "UDP does not work at all" : quic != (how == "allowed") ? "UDP 443 " + (quic ? "passes" : "does not pass") : "";
+            }
+            catch (Exception e) { return e.Message; }
+            finally { foreach (var p in procs) p.Dispose(); }
+    }
     static async Task Debug(Paths paths, Server s, Settings set)
     {
         var log = new List<string>(); int port = Net.FreePorts(1)[0]; var ctx = new RunContext { MixedPort = port, MetricsPort = Net.FreePorts(1)[0], Spare = Net.FreePorts(CustomConfig.PortsNeeded(s)) }; Plan p = Plan.For(s); foreach (Server v in CustomConfig.NeedPin(s)) ctx.Pins[v.id] = await Tester.FetchPin(v);
@@ -360,6 +387,7 @@ static class E2E
                     finally { foreach (var p in procs) p.Dispose(); }
                     check("full " + routing + " " + s.name, ms > 0 && up > 0, err + " delay " + ms + " up " + up);
                 }
+            foreach (string how in new[] { "blocked", "refused by the configuration", "allowed" }) { string e = await Quic443(paths, work, list.First(x => x.name == "json bare vless ws"), how, web, core); check("quic " + how, e == "", e); }
             check("tcp ping ipv6", await Tester.TcpPing(new Server { addr = "::ffff:127.0.0.1", port = wsp }, CancellationToken.None) > 0 || !System.Net.Sockets.Socket.OSSupportsIPv6, ""); check("tcp ping", await Tester.TcpPing(new Server { addr = "127.0.0.1", port = wsp }, CancellationToken.None) > 0, "");
             // what the TUN helper will be given
             string tf = Path.Combine(work, "tun.json"); var ts = new Settings { routing = "country", remoteDns = "https://dns.google/dns-query" }; ts.rules.Add(new Rule { process = "steam.exe", outbound = "direct", ports = "27015-27030" }); ts.rules.Add(new Rule { process = "ads", outbound = "block" });

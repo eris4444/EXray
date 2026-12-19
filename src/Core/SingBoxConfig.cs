@@ -160,6 +160,8 @@ namespace EXray.Core
                     if (r.outbound == "block") o["action"] = "reject"; else o["outbound"] = "direct";
                     rules.Add(o);
                 }
+            // Answered at once here, so browsers go on with TCP instead of waiting for a reply.
+            if (set.blockQuic) rules.Add(new JObj { { "network", "udp" }, { "port", 443 }, { "action", "reject" }, { "no_drop", true } });
             return new JObj
             {
                 { "log", Log("warning") },
