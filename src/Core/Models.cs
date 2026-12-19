@@ -93,6 +93,7 @@ namespace EXray.Core
         public bool notify = true;
         public string logLevel = "warning";
         public string selected = "";        // last used server id
+        public int sideW;                                               // width of the server list on the home page, 0 = automatic
         public int winW, winH, winX = int.MinValue, winY = int.MinValue;
         public bool winMax;
         public long totalUp, totalDown;

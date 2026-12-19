@@ -19,6 +19,21 @@ export const seg = (label, items, cur, pick) => {
 };
 const routes = () => ({ global: S.phone ? T('Everything', 'همه‌چیز از سرور') : T('Everything through the server', 'همه‌چیز از سرور'), country: T('Direct inside ', 'مستقیم برای ') + country(S.settings.country.toUpperCase()), custom: T('My rules', 'قانون‌های من') });
 
+/** The edge between the globe and the servers: drag it, use the arrow keys, double-click for the usual width. Wide enough, every server shows its type and address. */
+function sizer(el, stage, moved) {
+  const MIN = 250, KEEP = 450, most = () => Math.max(MIN, el.clientWidth - KEEP), now = () => el.querySelector('.side').offsetWidth;
+  const bar = h('div', { class: 'sizer', role: 'separator', tabindex: 0, 'aria-orientation': 'vertical', 'aria-label': T('Width of the server list', 'پهنای فهرست سرورها'), title: T('Drag to resize, double-click to reset', 'برای تغییر اندازه بکشید، برای حالت اول دوبار کلیک کنید') });
+  const show = w => { if (w) el.style.setProperty('--side', `min(${Math.round(w)}px, calc(100% - ${KEEP}px))`); else el.style.removeProperty('--side'); moved(); }, set = w => { w = w && Math.round(Math.max(MIN, Math.min(most(), w))); show(w); return w; };
+  const keep = w => { S.settings.sideW = w; run(call('settings', { sideW: w })); };
+  bar.onpointerdown = e => {
+    if (e.button) return; e.preventDefault(); bar.focus(); bar.setPointerCapture(e.pointerId); const x0 = e.clientX, w0 = now(), dir = getComputedStyle(el).direction === 'rtl' ? 1 : -1; let w = 0; el.classList.add('sizing');
+    bar.onpointermove = m => { w = set(w0 + dir * (m.clientX - x0)); }; bar.onpointerup = bar.onpointercancel = () => { bar.onpointermove = bar.onpointerup = bar.onpointercancel = null; el.classList.remove('sizing'); if (w) keep(w); };
+  };
+  bar.ondblclick = () => { show(0); keep(0); };
+  bar.onkeydown = e => { const d = { ArrowLeft: 1, ArrowRight: -1 }[e.key]; if (!d) return; e.preventDefault(); keep(set(now() + d * (getComputedStyle(el).direction === 'rtl' ? -1 : 1) * 24)); };
+  if (S.settings.sideW) el.style.setProperty('--side', `min(${S.settings.sideW}px, calc(100% - ${KEEP}px))`); return bar;
+}
+
 export function home() {
   const st = h('h1', { 'aria-live': 'polite' }), sub = h('p'), time = h('p', { class: 'num' }), dn = h('b'), du = h('span'), un = h('b'), uu = h('span');
   const from = h('div', { class: 'where' }, T('You', 'شما')), to = h('div', { class: 'where to' }), graph = h('canvas', { 'aria-hidden': 'true' }), pick = h('button', { class: 'pick', title: T('Choose another server', 'انتخاب سرور دیگر'), onclick: () => S.servers.length ? go('servers') : addDialog() }), fire = h('button', { class: 'fire', onclick: press });
@@ -27,7 +42,7 @@ export function home() {
   const best = h('button', { class: 'ico', title: T('Find the fastest server and connect', 'پیدا کردن سریع‌ترین سرور و اتصال'), 'aria-label': T('Find the fastest server and connect', 'پیدا کردن سریع‌ترین سرور و اتصال'), onclick: () => S.testing ? call('stopTest') : run(call('best', { all: true })) }, icon('bolt'));
   const plus = h('button', { class: 'ico', title: T('Add servers', 'افزودن سرور'), 'aria-label': T('Add servers', 'افزودن سرور'), onclick: () => addDialog() }, icon('plus'));
   const el = h('div', { class: 'home' }, stage, h('aside', { class: 'side' }, h('header', {}, h('h2', {}, T('Servers', 'سرورها')), best, plus), list, facts));
-  if (S.phone) pick.after(best);
+  if (S.phone) pick.after(best); else el.append(sizer(el, stage, () => globe.resize()));
   let W = 0;
   const globe = new Globe(stage, (a, b) => {
     const put = (e, p, left) => { const w = e.offsetWidth, x = left ? p[0] - w - 13 : p[0] + 13; e.style.transform = `translate(${Math.round(Math.max(6, Math.min(W - w - 6, x)))}px,${Math.round(p[1] - 13)}px)`; };
@@ -66,7 +81,7 @@ export function home() {
   }
   function quick() {
     const c = cur(), by = (a, b) => (b.fav - a.fav) || ((a.ping > 0 ? a.ping : a.ping < 0 ? 1e7 : 1e6) - (b.ping > 0 ? b.ping : b.ping < 0 ? 1e7 : 1e6)), at = list.scrollTop, g = groupsOf(S.servers), MAX = 60;
-    const row = s => h('button', { class: 'mini' + (c === s ? ' cur' : ''), 'data-id': s.id, title: s.name, 'aria-current': c === s ? 'true' : null, onclick: () => run(call('connect', { id: s.id })) }, flag(s), h('b', { dir: 'auto' }, nameOf(s)), pingEl(s));
+    const row = s => h('button', { class: 'mini' + (c === s ? ' cur' : ''), 'data-id': s.id, title: [s.name, kindOf(s), s.addr && s.addr + ':' + s.port].filter(Boolean).join('\n'), 'aria-current': c === s ? 'true' : null, onclick: () => run(call('connect', { id: s.id })) }, flag(s), h('b', { dir: 'auto' }, nameOf(s)), !S.phone && h('small', {}, kindOf(s)), !S.phone && h('small', { class: 'ad', dir: 'ltr' }, s.addr ? s.addr + ':' + s.port : ''), pingEl(s));
     best.classList.toggle('spin', S.testing?.kind === 'best'); best.disabled = !S.servers.length;
     if (S.subs.length) list.replaceChildren(...g.map(([x, l]) => { const id = x ? x.id : ''; return h('section', {}, groupHead(x, l.length, l, quick), isOpen(id) && [...l].sort(by).slice(0, MAX).map(row), isOpen(id) && l.length > MAX && h('button', { class: 'mini all', onclick: () => go('servers', x ? x.id : 'mine') }, T(`Show all ${l.length}`, `نمایش هر ${l.length} سرور`))); }));
     else list.replaceChildren(...(S.servers.length ? [...S.servers].sort(by).slice(0, 80).map(row) : [h('div', { class: 'empty' }, h('p', {}, T('Servers you add appear here. Share links, subscription addresses and configuration files all work.', 'سرورهایی که اضافه کنید اینجا می‌آیند. لینک سرور، آدرس اشتراک و فایل کانفیگ همه قبول می‌شود.')))]));
