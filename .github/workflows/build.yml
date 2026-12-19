@@ -88,7 +88,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [24, 34, 35]
+        api: [24, 26, 28, 34, 35]
+        include: [{ api: 24, cores: 2, ram: 2048M }] # its system image does not start with more
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -106,8 +107,8 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          cores: 4
-          ram-size: 4096M
+          cores: ${{ matrix.cores || 4 }}
+          ram-size: ${{ matrix.ram || '4096M' }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
           script: node tests/phone.mjs out/EXray-Android-*-x64.apk xray/xray out/phone
