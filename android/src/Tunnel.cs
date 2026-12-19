@@ -116,6 +116,7 @@ namespace EXray.Droid
         {
             var b = new Builder(this); b.SetSession("EXray").SetMtu(mtu).AddAddress(Address, 30).AddDnsServer(Dns).SetConfigureIntent(Open(this)); if (Build.VERSION.SdkInt >= BuildVersionCodes.Q) b.SetMetered(false);
             if (set.bypassLan) foreach (string r in Public4) { int s = r.IndexOf('/'); b.AddRoute(r.Substring(0, s), int.Parse(r.Substring(s + 1))); } else b.AddRoute("0.0.0.0", 0);
+            b.AddRoute(Dns, 32); // Android 7 and 8 make no route for the subnet of the interface: names would be asked outside of the tunnel
             // Without an IPv6 address Android blocks IPv6 for the apps in the tunnel, so it cannot leak.
             if (set.ipv6) { b.AddAddress(Address6, 126); if (set.bypassLan) b.AddRoute("2000::", 3); else b.AddRoute("::", 0); }
             bool only = set.appMode == "only" && set.apps.Any(Installed);
@@ -124,7 +125,7 @@ namespace EXray.Droid
             return b.Establish();
         }
         bool Installed(string p) { try { PackageManager.GetPackageInfo(p, 0); return true; } catch (PackageManager.NameNotFoundException) { return false; } }
-        /// <summary>All of IPv4 except private, link-local and multicast addresses. The DNS address of the tunnel is added by its own subnet.</summary>
+        /// <summary>All of IPv4 except private, link-local and multicast addresses.</summary>
         public static readonly string[] Public4 = ("0.0.0.0/5 8.0.0.0/7 11.0.0.0/8 12.0.0.0/6 16.0.0.0/4 32.0.0.0/3 64.0.0.0/3 96.0.0.0/4 112.0.0.0/5 120.0.0.0/6 124.0.0.0/7 126.0.0.0/8 128.0.0.0/3 160.0.0.0/5 168.0.0.0/8 169.0.0.0/9 169.128.0.0/10 169.192.0.0/11 169.224.0.0/12 169.240.0.0/13 169.248.0.0/14 169.252.0.0/15 169.255.0.0/16 170.0.0.0/7 172.0.0.0/12 172.32.0.0/11 172.64.0.0/10 172.128.0.0/9 173.0.0.0/8 174.0.0.0/7 176.0.0.0/4 " +
             "192.0.0.0/9 192.128.0.0/11 192.160.0.0/13 192.169.0.0/16 192.170.0.0/15 192.172.0.0/14 192.176.0.0/12 192.192.0.0/10 193.0.0.0/8 194.0.0.0/7 196.0.0.0/6 200.0.0.0/5 208.0.0.0/4").Split(' ');
 
