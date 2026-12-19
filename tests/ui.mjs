@@ -1,0 +1,111 @@
+// Installs EXray, drives its real window over the DevTools protocol, checks the Windows proxy and TUN, then removes it.
+// It changes this computer (installs, switches the proxy, adds a network card): meant for CI.
+//   node tests/ui.mjs out/EXray-Setup-x.y.z.exe <screenshot folder>
+import { execFileSync, spawn, spawnSync } from 'child_process'; import http from 'http'; import fs from 'fs'; import path from 'path';
+if (!process.env.CI) { console.error('This test installs EXray and changes the Windows proxy. Set CI=1 to run it anyway.'); process.exit(2); }
+const setup = path.resolve(process.argv[2]), shots = path.resolve(process.argv[3] || 'out/shots'); fs.mkdirSync(shots, { recursive: true });
+const PORT = 9333, dir = path.join(process.env.LOCALAPPDATA, 'Programs', 'EXray'), exe = path.join(dir, 'EXray.exe'), data = path.join(process.env.APPDATA, 'EXray'), core = path.join(dir, 'core', 'xray.exe'), tmp = fs.mkdtempSync(path.join(process.env.TEMP, 'exray-test-'));
+const sleep = ms => new Promise(r => setTimeout(r, ms)); let good = 0, bad = 0; const ok = (n, v, x) => { v ? good++ : bad++; console.log((v ? 'ok    ' : 'FAIL  ') + n + (v ? '' : ' -> ' + JSON.stringify(x))); };
+const ps = c => execFileSync('powershell', ['-NoProfile', '-Command', c], { encoding: 'utf8' }).trim(); const reg = (k, v) => ps(`(Get-ItemProperty '${k}' -ErrorAction SilentlyContinue).'${v}'`);
+const INET = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings', UN = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EXray'; const running = n => ps(`@(Get-CimInstance Win32_Process | ? { $_.ExecutablePath -like '${dir}\\*${n}' }).Count`);
+const curl = (...a) => spawnSync('curl.exe', ['-s', '-o', 'NUL', '-w', '%{http_code}', '-m', '25', ...a], { encoding: 'utf8' }).stdout;
+
+// ---------- servers to connect to ----------
+const U = 'b831381d-6324-4d53-ad4f-8cda48b30811', local = (port, protocol, settings, streamSettings) => ({ listen: '127.0.0.1', port, protocol, settings, streamSettings });
+fs.writeFileSync(path.join(tmp, 'server.json'), JSON.stringify({
+  log: { loglevel: 'warning' }, outbounds: [{ protocol: 'freedom' }],
+  inbounds: [local(31001, 'vless', { clients: [{ id: U }], decryption: 'none' }, { network: 'ws', wsSettings: { path: '/ws' } }), local(31002, 'shadowsocks', { method: 'aes-256-gcm', password: 'pw', network: 'tcp,udp' }), local(31003, 'vmess', { clients: [{ id: U }] }, { network: 'grpc', grpcSettings: { serviceName: 'g' } })]
+}));
+let srv; const serve = () => { srv = spawn(core, ['run', '-c', path.join(tmp, 'server.json')], { stdio: 'ignore' }); }; // the installed core, because TUN lets exactly that file through
+const F = c => encodeURIComponent(String.fromCodePoint(...[...c].map(x => 0x1F1A5 + x.charCodeAt(0)))) + '%20', b64 = s => Buffer.from(s).toString('base64');
+const L = [
+  `vless://${U}@127.0.0.1:31001?type=ws&path=%2Fws&security=none#${F('DE')}Frankfurt`, `ss://${b64('aes-256-gcm:pw')}@127.0.0.1:31002#${F('NL')}Amsterdam`,
+  'vmess://' + b64(JSON.stringify({ v: '2', ps: decodeURIComponent(F('FI')) + 'هلسینکی', add: '127.0.0.1', port: '31003', id: U, aid: '0', net: 'grpc', path: 'g', type: 'gun', tls: '' })),
+  `vless://${U}@uk.example.com:443?type=raw&security=reality&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&sid=6ba85179e30d4fc2&sni=www.microsoft.com&fp=chrome&flow=xtls-rprx-vision#${F('GB')}London`,
+  `trojan://secret@us.example.com:443?sni=us.example.com#${F('US')}New%20York`, `hysteria2://secret@tr.example.com:8443?sni=tr.example.com#${F('TR')}${encodeURIComponent('استانبول')}`, `tuic://${U}:pw@sg.example.com:443?sni=sg.example.com#${F('SG')}Singapore`, `anytls://secret@jp.example.com:443?sni=jp.example.com#${F('JP')}Tokyo`
+];
+const many = Array.from({ length: 3000 }, (_, i) => `trojan://p${i}@host${i}.example.com:443#Node ${i}`);
+http.createServer((q, r) => {
+  if (q.url.startsWith('/bad')) { r.writeHead(403); return r.end(); }
+  r.writeHead(200, { 'subscription-userinfo': `upload=3000000000; download=41000000000; total=100000000000; expire=${Math.floor(Date.now() / 1000) + 86400 * 17}`, 'profile-title': 'base64:' + b64('ERIS') }); r.end(b64((q.url.startsWith('/many') ? many : L).join('\n')));
+}).listen(31010, '127.0.0.1');
+
+// ---------- the window ----------
+let p; const errors = [];
+async function attach() {
+  let t; for (let i = 0; i < 160 && !t; i++) { try { t = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find(x => x.url.includes('app.exray')); } catch { } if (!t) await sleep(250); } if (!t) throw new Error('The window did not open');
+  const ws = new WebSocket(t.webSocketDebuggerUrl), w = new Map(); let n = 0; await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  ws.onmessage = e => { const d = JSON.parse(e.data); if (d.id) { w.get(d.id)(d); w.delete(d.id); } else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text); else if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') errors.push(d.params.entry.text); };
+  const send = (method, params = {}) => new Promise((r, j) => { const id = ++n; w.set(id, d => d.error ? j(new Error(method + ': ' + d.error.message)) : r(d.result)); ws.send(JSON.stringify({ id, method, params })); }); for (const d of ['Runtime', 'Log', 'Page']) await send(d + '.enable');
+  p = {
+    async ev(x) { const r = await send('Runtime.evaluate', { expression: `(async()=>{const C=await import('/js/core.js');const {S,call,$,$$}=C;return (${x})})()`, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(x + '\n' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text)); return r.result.value; },
+    async until(x, ms = 20000) { const t0 = Date.now(); let v; while (Date.now() - t0 < ms) { v = await p.ev(x); if (v) return v; await sleep(80); } return v; },
+    async shot(f) { const r = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(shots, f + '.png'), Buffer.from(r.data, 'base64')); }, size: (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }),
+    async click(sel, mod = 0) { const b = await p.ev(`(()=>{const e=$(${JSON.stringify(sel)});if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`); if (!b) throw new Error('no element ' + sel); for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: b[0], y: b[1], button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1, modifiers: mod }); await sleep(60); },
+    async key(code, vk, mod = 0) { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: code.startsWith('Key') ? code.slice(3).toLowerCase() : code, code, windowsVirtualKeyCode: vk, modifiers: mod }); await sleep(50); },
+    type: t => send('Input.insertText', { text: t }), page: t => p.click(`nav button[data-p=${t}]`), bg: x => { p.ev(x).catch(() => { }); }, close: () => ws.close()
+  };
+}
+const toast = () => p.until(`$$('.toast').map(t=>t.innerText).join(' | ')`, 4000), clear = () => p.ev(`$$('.toast').forEach(t=>t.remove())`), noDialog = () => p.until(`!$('dialog')`, 3000), escape = async () => { await p.key('Escape', 27); return noDialog(); };
+const connect = async i => { await p.ev(`call('connect',{id:S.servers[${i}].id})`); await p.until(`S.state.state==='on'&&S.state.ping>0&&S.state.ip||S.state.error`, 30000); };
+const start = (...a) => spawn(exe, a, { env: { ...process.env, EXRAY_DEBUG_PORT: String(PORT) }, stdio: 'ignore', detached: true }).unref();
+const test204 = ['https://www.gstatic.com/generate_204'];
+
+async function main() {
+  // ---------- install ----------
+  let r = spawnSync(setup, ['/S']); ok('silent install', r.status === 0, r.status); ok('program files', fs.existsSync(exe) && fs.existsSync(core) && fs.existsSync(path.join(dir, 'Uninstall.exe'))); ok('no temporary folders left', !fs.readdirSync(dir).some(x => x.startsWith('.')), fs.readdirSync(dir));
+  ok('listed in Windows', reg(UN, 'DisplayName') === 'EXray'); const lnk = path.join(process.env.APPDATA, 'Microsoft\\Windows\\Start Menu\\Programs\\EXray.lnk'); ok('start menu shortcut', fs.existsSync(lnk) && ps(`(New-Object -ComObject WScript.Shell).CreateShortcut('${lnk}').TargetPath`).toLowerCase() === exe.toLowerCase()); ok('exray:// links', ps(`(Get-Item 'HKCU:\\Software\\Classes\\exray\\shell\\open\\command').GetValue('')`).includes(exe));
+  serve(); start(); await attach(); await p.size(1200, 780); ok('the first start shows the interface', !!(await p.until(`!!$('.home')`))); await p.shot('01-empty');
+  await p.ev(`call('settings',{mode:'manual',lang:'en',checkUpdates:false})`); await p.until(`document.documentElement.lang==='en'&&!!$('nav button')`);
+
+  // ---------- subscriptions and the add dialog ----------
+  const sub = (url, name = '') => p.ev(`call('saveSub',{id:'',name:'${name}',url:'http://127.0.0.1:31010/${url}',ua:'',enabled:true})`);
+  r = await sub('sub'); ok('subscription', r && r.ok === 1 && r.servers === L.length, r); ok('name and quota from the provider', await p.until(`S.subs[0].name==='ERIS'&&S.subs[0].total===1e11`, 3000));
+  r = await sub('bad'); ok('a refused subscription explains itself', r.errors.length === 1 && /403/.test(r.errors[0]), r); await p.page('subs'); await p.shot('02-subscriptions'); await p.ev(`call('deleteSub',{id:S.subs[1].id})`);
+  await sub('many', 'Big'); await p.page('servers'); ok('3000 servers draw a few rows', await p.until(`S.servers.length===${L.length + 3000}&&$$('.row').length>5&&$$('.row').length<40`, 5000)); await p.ev(`call('deleteSub',{id:S.subs[1].id})`); ok('deleting a subscription removes its servers', await p.until(`S.servers.length===${L.length}`, 3000));
+  const add = async t => { await clear(); await p.click('.head .btn.main'); await p.until(`document.activeElement.tagName==='TEXTAREA'`); await p.type(t); await p.click('dialog footer .main'); };
+  await add(`socks://${b64('u:p')}@127.0.0.1:1#Sock`); await noDialog(); ok('link typed into the add dialog', await p.until(`S.servers.some(s=>s.name==='Sock')`, 3000)); ok('toast says so', /Added 1 server/.test(await toast()), await toast());
+  await add('hello'); ok('nonsense is explained', (await toast()).length > 5); ok('escape closes the dialog', await escape());
+
+  // ---------- one server of every kind through the form ----------
+  const edit = async id => { p.bg(`(await import('/js/forms.js')).serverDialog(${id || ''})`); await p.until(`!!$('dialog #f-proto')`); };
+  for (const proto of await p.ev(`Object.keys(C.PROTO)`)) {
+    await edit(); await p.ev(`(()=>{const e=$('#f-proto');e.value='${proto}';e.dispatchEvent(new Event('change'));const set=(k,v)=>{const i=$('#f-'+k);if(i){i.value=v;i.dispatchEvent(new Event('input'))}};set('name','Hand ${proto}');set('addr','m.example.com');set('uuid','${U}');set('pass','pw');set('wgKey','6GYdCUFKMWZ4Cmoea1kyUn1rvDcgb0Jl0eTnLYmWp3w=');set('wgPub','6GYdCUFKMWZ4Cmoea1kyUn1rvDcgb0Jl0eTnLYmWp3w=');set('wgLocal','10.0.0.2/32');set('raw','{"outbounds":[{"protocol":"socks","settings":{"servers":[{"address":"a.com","port":1}]}}]}');return 1})()`);
+    await clear(); await p.click('dialog footer .main'); const saved = await noDialog(), c = saved ? await p.ev(`call('config',{id:S.servers.find(s=>s.name==='Hand ${proto}').id}).then(x=>x.length,e=>e.message)`) : await toast(); ok('form: ' + proto, saved && typeof c === 'number', c); if (!saved) await escape();
+  }
+  await edit(`S.servers.find(s=>s.name==='Hand vless').id`); await p.ev(`(()=>{const c=(k,v)=>{const e=$('#f-'+k);e.value=v;e.dispatchEvent(new Event('change'))};c('net','xhttp');c('tls','reality');const e=$('#f-extra');e.value='{bad';e.dispatchEvent(new Event('input'));return 1})()`); ok('the form follows the choices', await p.ev(`!!$('#f-pbk')&&!$('#f-ech')`)); await clear(); await p.shot('03-edit'); await p.click('dialog footer .main'); ok('invalid JSON is refused', /JSON/.test(await toast())); await escape();
+
+  // ---------- the table ----------
+  await p.click('.row'); await p.key('ArrowDown', 40); await p.key('ArrowDown', 40, 8); ok('keyboard selection', await p.ev(`$$('.row.pickd').length`) === 2); await p.shot('04-servers'); await p.key('Escape', 27); await p.key('KeyF', 70, 2); await p.type('Hand '); ok('search', await p.until(`$$('.row').length===12`, 3000), await p.ev(`$$('.row').length`));
+  await p.ev(`(()=>{const c=()=>[...$$('.cols button')].find(b=>b.innerText==='Server').click();c();c();return 1})()`); const first = await p.ev(`$$('.row').sort((a,b)=>parseInt(a.style.top)-parseInt(b.style.top))[0].innerText`); ok('sorting', first.includes('Hand wireguard'), first);
+  await p.click('.row'); await p.key('KeyA', 65, 2); await p.key('Delete', 46); await p.until(`!!$('dialog')`); await p.click('dialog footer .danger'); ok('delete the selection', await p.until(`!S.servers.some(s=>s.name.startsWith('Hand'))`, 3000));
+  p.bg(`(await import('/js/forms.js')).qrDialog({id:S.servers[0].id},'QR')`); ok('QR code', !!(await p.until(`!!$('.qr canvas')`))); await escape(); ok('a port that is not allowed is refused', /1024/.test(await p.ev(`call('settings',{port:80}).then(()=>'',e=>e.message)`)));
+  await p.ev(`call('test',{ids:S.servers.slice(0,3).map(s=>s.id),kind:'real'})`); ok('delay test', await p.until(`S.servers.slice(0,3).every(s=>s.ping>0)`, 3000), await p.ev(`S.servers.slice(0,3).map(s=>s.ping)`));
+
+  // ---------- connecting ----------
+  await connect(0); ok('connects', await p.ev(`S.state.state==='on'&&S.state.ping>0`), await p.ev('S.state')); ok('traffic passes the local port', curl('-x', 'socks5h://127.0.0.1:20808', ...test204) === '204'); await connect(1); ok('switches on the same port', await p.ev(`S.state.port===20808&&S.state.server===S.servers[1].id`));
+  process.kill(+ps(`(Get-CimInstance Win32_Process | ? { $_.ExecutablePath -eq '${core}' -and $_.CommandLine -like '*xray.json*' }).ProcessId`)); ok('recovers when the core is killed', !!(await p.until(`S.log.some(l=>/reconnecting/.test(l))&&S.state.state==='on'`)));
+  for (let i = 0; i < 6; i++) p.bg(`call('connect',{id:S.servers[${i % 3}].id})`); ok('rapid switching settles on the last choice', await p.until(`S.state.server===S.servers[2].id&&S.state.state==='on'&&!!S.state.ip`), await p.ev('S.state'));
+
+  // ---------- Windows proxy ----------
+  const other = `[void][Reflection.Assembly]::LoadFrom('${exe}'); $s = New-Object EXray.Sys.SystemProxy '${tmp}'; `; await p.ev(`call('disconnect')`); ps(other + '$s.Set(4444)'); ok('(another program has set a proxy)', /4444/.test(reg(INET, 'ProxyServer')), reg(INET, 'ProxyServer'));
+  await p.ev(`call('settings',{mode:'system'})`); await connect(0); ok('Windows proxy on', reg(INET, 'ProxyEnable') === '1' && /20808/.test(reg(INET, 'ProxyServer')), reg(INET, 'ProxyServer')); await p.ev('S.activity.length=0'); ok('programs use it', ps(`(Invoke-WebRequest -UseBasicParsing ${test204}).StatusCode`) === '204'); ok('and show up in the activity list', await p.until(`S.activity.some(a=>/powershell/i.test(a.app))`, 4000), await p.ev(`S.activity`));
+  await p.ev(`call('disconnect')`); ok('the earlier proxy is back', /4444/.test(reg(INET, 'ProxyServer')), reg(INET, 'ProxyServer')); ps(other + '$s.Restore()');
+
+  // ---------- TUN ----------
+  const bare = () => curl('--noproxy', '*', ...test204), cards = () => ps(`@(Get-NetAdapter -Name EXray -ErrorAction SilentlyContinue).Count`);
+  await p.ev(`call('settings',{mode:'tun'})`); await connect(0); const st = await p.ev('S.state'); ok('TUN connects', st.state === 'on' && st.ping > 0, st); ok('network card exists', cards() === '1'); await p.ev('S.activity.length=0'); const code = bare(); ok('a program without proxy settings works', code === '204', code); ok('through the tunnel', await p.until(`S.activity.some(a=>/gstatic/.test(a.to)&&a.out==='proxy')`, 4000), await p.ev(`S.activity`));
+  ok('names resolve inside', ps(`@(Resolve-DnsName www.cloudflare.com -Type A -ErrorAction SilentlyContinue).Count -gt 0`) === 'True'); await connect(1); ok('switching servers keeps the card', (await p.ev('S.state.state')) === 'on' && bare() === '204'); await p.ev(`call('disconnect')`); for (let i = 0; i < 20 && cards() !== '0'; i++) await sleep(250); ok('network card gone', cards() === '0'); ok('direct internet works again', bare() === '204');
+
+  // ---------- pictures, languages, themes ----------
+  await p.ev(`call('settings',{mode:'system'})`); await connect(0); await p.page('home'); await sleep(2000); await p.shot('05-home'); for (const x of ['routing', 'activity', 'settings']) { await p.page(x); await sleep(200); await p.shot('06-' + x); }
+  await p.ev(`call('settings',{lang:'fa',theme:'lightbox'})`); await p.until(`document.documentElement.dir==='rtl'&&!!$('nav button')`); await p.page('home'); await sleep(2000); await p.shot('07-home-fa'); ok('no errors in the page', errors.length === 0, errors);
+
+  // ---------- update over a running copy, quit, uninstall ----------
+  r = spawnSync(setup, ['/S']); ok('update while it runs', r.status === 0, r.status); ok('the old copy has closed and put the proxy back', reg(INET, 'ProxyEnable') !== '1' && running('EXray.exe') === '0', [reg(INET, 'ProxyServer'), running('EXray.exe')]); p.close();
+  serve(); start('--hidden'); await attach(); ok('servers survive the update', !!(await p.until(`S.servers.length>3`)), await p.ev('S.servers.length')); ok('settings survive too', await p.ev(`S.settings.lang==='fa'&&S.settings.theme==='lightbox'`)); start('exray://' + L[4].replace('us.example.com:443', 'us2.example.com:443')); ok('a link from a web page asks first', !!(await p.until(`!!$('dialog')`, 8000))); await connect(0);
+  spawnSync(exe, ['--quit']); ok('quit stops everything', running('EXray.exe') === '0' && reg(INET, 'ProxyEnable') !== '1'); srv.kill(); await sleep(300); ok('no core left running', running('') === '0', running('')); const log = path.join(data, 'errors.log'); ok('no error report', !fs.existsSync(log), fs.existsSync(log) && fs.readFileSync(log, 'utf8').slice(0, 3000));
+  r = spawnSync(path.join(dir, 'Uninstall.exe'), ['/S']); ok('silent uninstall', r.status === 0, r.status); ok('folder removed', !fs.existsSync(dir), fs.existsSync(dir) && fs.readdirSync(dir)); ok('shortcut and registry entries removed', !fs.existsSync(lnk) && reg(UN, 'DisplayName') === '' && ps(`Test-Path HKCU:\\Software\\Classes\\exray`) === 'False'); ok('servers are kept', fs.existsSync(path.join(data, 'servers.json')));
+}
+try { await main(); } catch (e) { ok('run', false, e.stack); try { await p.shot('99-failure'); } catch { } const f = path.join(data, 'errors.log'); if (fs.existsSync(f)) console.log(fs.readFileSync(f, 'utf8').slice(0, 4000)); }
+console.log(`${good} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

@@ -1,0 +1,62 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: packages
+          key: deps-${{ hashFiles('tools/get-deps.ps1') }}
+      - name: Get the pinned cores
+        shell: pwsh
+        run: ./tools/get-deps.ps1
+      - name: Build
+        shell: pwsh
+        run: ./build.ps1 all
+      - name: Unit and end-to-end tests
+        shell: pwsh
+        run: ./out/EXray.Tests.exe all cores
+      - name: Install, drive the window, proxy, TUN, uninstall
+        if: success() || failure()
+        shell: pwsh
+        run: node tests/ui.mjs (Get-Item out/EXray-Setup-*.exe).FullName out/shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EXray
+          path: |
+            out/EXray-Setup-*.exe
+            out/shots
+          if-no-files-found: ignore
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: EXray
+          path: out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="$(cat VERSION)"; [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "VERSION is $v but the tag is $GITHUB_REF_NAME"; exit 1; }
+          cd out; sha256sum "EXray-Setup-$v.exe" > SHA256SUMS.txt; cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "EXray-Setup-$v.exe" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "EXray $v" --notes-file ../CHANGELOG.md --verify-tag

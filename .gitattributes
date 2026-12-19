@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.cs text eol=lf
+*.ps1 text eol=lf
+*.ico binary
+*.png binary
+*.woff binary
