@@ -91,7 +91,9 @@ jobs:
         api: [24, 26, 28, 34, 35]
         include:
           - { api: 24, cores: 2, ram: 2048M } # its system image does not start with more
-          - { api: 34, gpu: swangle_indirect } # with swiftshader this emulator freezes in every other run, whatever the app does
+          # with swiftshader these two freeze every now and then, whatever the app does
+          - { api: 34, gpu: swangle_indirect }
+          - { api: 35, gpu: swangle_indirect }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
