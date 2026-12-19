@@ -11,6 +11,7 @@ namespace EXray.Core
         public int MixedPort, MetricsPort, SingBoxPort, RelayPort;
         public bool Tun;
         public bool AnswerDns;                                          // answer the DNS questions of the device itself (Android)
+        public bool Phone;                                              // Android: the cores may not look up network cards, and sing-box does not find the DNS server
         public string SystemDns = "";                                   // DNS server of the physical network
         public Dictionary<string, string> Pins = new Dictionary<string, string>(); // server id -> certificate SHA-256 read from the server
         public List<int> Spare = new List<int>();                       // free ports for complete configurations

@@ -41,7 +41,7 @@ namespace EXray.Droid
 
         public async Task Prepare(Settings set, RunContext c, CancellationToken ct)
         {
-            await Hub.Lists; ct.ThrowIfCancellationRequested(); c.AnswerDns = set.mode == "tun";
+            await Hub.Lists; ct.ThrowIfCancellationRequested(); c.AnswerDns = set.mode == "tun"; c.Phone = true; c.SystemDns = Net.SystemDns();
             if (set.mode == "tun") await Hub.Phone.AllowVpn(); Hub.Phone.AllowNotifications(); ct.ThrowIfCancellationRequested(); await Tunnel.Begin(ctx);
         }
         public Task Up(Settings set, RunContext c, CancellationToken ct)
@@ -63,6 +63,12 @@ namespace EXray.Droid
         public void Down(Action<string> say) { Close(); Tunnel.End(); }
 
         // ---------- changes of network ----------
+        /// <summary>The DNS server of the network underneath. EXray is outside of its own VPN, so the active network is the real one.</summary>
+        public string Dns()
+        {
+            var m = (ConnectivityManager)ctx.GetSystemService(Context.ConnectivityService); Network n = m.ActiveNetwork; LinkProperties p = n == null ? null : m.GetLinkProperties(n); if (p == null) return "";
+            var l = p.DnsServers.Where(a => !a.IsLinkLocalAddress).OrderBy(a => a is Java.Net.Inet4Address ? 0 : 1).Select(a => a.HostAddress).ToList(); return l.Count == 0 ? "" : l[0];
+        }
         public void Watch() { var m = (ConnectivityManager)ctx.GetSystemService(Context.ConnectivityService); m.RegisterNetworkCallback(new NetworkRequest.Builder().AddCapability(NetCapability.Internet).AddCapability(NetCapability.NotVpn).Build(), new Nets(this)); }
         int turn; Network last;
         /// <summary>Connections of the old network are dead. If the server does not answer over the new one, the cores start afresh.</summary>

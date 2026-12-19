@@ -63,7 +63,7 @@ namespace EXray.Droid
             TaskScheduler.UnobservedTaskException += (s, e) => { Program.Report(data, e.Exception); e.SetObserved(); };
             Paths = new Paths(Path.Combine(lib, "libxray.so"), Path.Combine(lib, "libsingbox.so"), lists, data); foreach (string f in Directory.GetFiles(Paths.Run, "test-*.json")) File.Delete(f);
             Store = new Store(data); if (Store.Set.mode == "system") { Store.Set.mode = "tun"; Store.SettingsChanged(); }
-            Lists = Task.Run(() => Unpack(c, lists)); Link = new VpnLink(c); Engine = new Engine(Store, Paths, Link); Phone = new Phone(c); Bridge = new Bridge(Phone, Store, Engine, Paths, Phone.Post);
+            Lists = Task.Run(() => Unpack(c, lists)); Link = new VpnLink(c); Net.Dns = Link.Dns; Engine = new Engine(Store, Paths, Link); Phone = new Phone(c); Bridge = new Bridge(Phone, Store, Engine, Paths, Phone.Post);
             Engine.Pace = () => Phone.Visible ? 1000 : Tunnel.ScreenOn ? 3000 : 20000;
             Engine.Changed += () => { Remember(Engine.Now.state != "off"); Tunnel.Refresh(); Tile.Refresh(c); }; Engine.Traffic += Tunnel.Traffic;
             Engine.Notice += (k, t) => Phone.Notify(Bridge.T(k == "lost" ? "Connection lost" : "Switched server", k == "lost" ? "اتصال قطع شد" : "سرور عوض شد"), t);

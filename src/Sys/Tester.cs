@@ -236,7 +236,7 @@ namespace EXray.Sys
 
         async Task<Running> Launch(List<Server> list, Settings set, bool tun, CancellationToken ct)
         {
-            var r = new Running { Ports = Net.FreePorts(list.Count).ToArray() }; var ctx = new RunContext { Tun = tun, SystemDns = tun ? Net.SystemDns() : "" };
+            var r = new Running { Ports = Net.FreePorts(list.Count).ToArray() }; var ctx = new RunContext { Tun = tun, Phone = Net.Phone, SystemDns = tun || Net.Phone ? Net.SystemDns() : "" };
             try
             {
                 var plans = list.Select(Plan.For).ToList();

@@ -119,9 +119,11 @@ namespace EXray.Sys
             using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)) try { s.Connect(IPAddress.Loopback, port); return true; } catch (SocketException) { return false; }
         }
         static HashSet<int> Busy() { return new HashSet<int>(); }
-        public static string SystemDns() { return ""; }
+        public const bool Phone = true; public static Func<string> Dns;
+        public static string SystemDns() { return Dns == null ? "" : Dns(); }
         public static string ProcessByPort(int port) { return ""; }
 #else
+        public const bool Phone = false;
         static HashSet<int> Busy() { return new HashSet<int>(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Select(x => x.Port)); }
         public static bool IsListening(int port)
         {

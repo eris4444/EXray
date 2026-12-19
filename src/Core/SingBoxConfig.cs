@@ -12,7 +12,7 @@ namespace EXray.Core
 
         static JObj Resolver(Settings set, RunContext c)
         {
-            string ip = Util.IsIp(set.directDns) ? set.directDns : c.Tun ? Util.First(c.SystemDns, "8.8.8.8") : "";
+            string ip = Util.IsIp(set.directDns) ? set.directDns : c.Tun || c.Phone ? Util.First(c.SystemDns, "8.8.8.8") : "";
             return ip == "" ? new JObj { { "type", "local" }, { "tag", "local" } } : new JObj { { "type", "udp" }, { "tag", "local" }, { "server", ip } };
         }
 
@@ -33,7 +33,7 @@ namespace EXray.Core
                 { "log", Log(level) },
                 { "dns", new JObj { { "servers", JArr.Of(Resolver(set, c)) }, { "final", "local" }, { "strategy", set.ipv6 ? "prefer_ipv4" : "ipv4_only" } } },
                 { "inbounds", ins }, { "outbounds", outs },
-                { "route", new JObj { { "rules", rules }, { "final", "direct" }, { "auto_detect_interface", true }, { "default_domain_resolver", "local" } } }
+                { "route", new JObj { { "rules", rules }, { "final", "direct" }, { "auto_detect_interface", !c.Phone }, { "default_domain_resolver", "local" } } }
             };
         }
 
