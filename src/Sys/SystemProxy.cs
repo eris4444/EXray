@@ -1,7 +1,10 @@
 using System;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using EXray.Core;
 
 namespace EXray.Sys
@@ -12,7 +15,7 @@ namespace EXray.Sys
     /// </summary>
     public sealed class SystemProxy
     {
-        public sealed class State { public int flags = 1; public string server = "", bypass = "", pac = ""; }
+        public sealed class State { public int flags = 1; public string server = "", bypass = "", pac = ""; public bool cleared; }
         const int PER_CONN = 75, SETTINGS_CHANGED = 39, REFRESH = 37;
         const string Bypass = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>";
         readonly string backup;
@@ -21,6 +24,7 @@ namespace EXray.Sys
 
         public void Set(int port)
         {
+            if (File.Exists(backup) && Saved().cleared) Restore();
             if (!File.Exists(backup))
             {
                 State old = Read();
@@ -30,14 +34,28 @@ namespace EXray.Sys
             Write(new State { flags = 1 | 2, server = "127.0.0.1:" + port, bypass = Bypass, pac = "" });
         }
 
+        /// <summary>Turns off the proxy another program has set, for as long as the tunnel carries everything.</summary>
+        public void Clear()
+        {
+            State now; if (File.Exists(backup)) { now = Read(); if (Saved().cleared && (now.flags & 6) == 0) return; Restore(); }
+            now = Read(); if ((now.flags & 6) == 0) return;
+            now.cleared = true; File.WriteAllText(backup, Json.Write(now)); Write(new State { flags = (now.flags & ~6) | 1 });
+        }
+        State Saved() { try { return Json.To<State>(Json.ParseObj(File.ReadAllText(backup))); } catch (JsonException) { return new State(); } }
+        /// <summary>False when the setting points at a port of this computer where no program answers any more.</summary>
+        static bool Alive(State s)
+        {
+            Match m = Regex.Match((s.flags & 2) != 0 ? s.server : (s.flags & 4) != 0 ? s.pac : "", @"(?:127\.0\.0\.1|localhost):(\d+)"); int p; if (!m.Success || !int.TryParse(m.Groups[1].Value, out p)) return true;
+            return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x => x.Port == p);
+        }
+
         /// <summary>Restores the earlier setting, unless another program changed the proxy in the meantime.</summary>
         public void Restore()
         {
             if (!File.Exists(backup)) return;
-            State old;
-            try { old = Json.To<State>(Json.ParseObj(File.ReadAllText(backup))); } catch (JsonException) { old = new State(); }
-            State now = Read();
-            if ((now.flags & 2) != 0 && now.server.StartsWith("127.0.0.1:") && now.bypass == Bypass) Write(old);
+            State old = Saved(), now = Read();
+            bool mine = old.cleared ? (now.flags & 6) == 0 : (now.flags & 2) != 0 && now.server.StartsWith("127.0.0.1:") && now.bypass == Bypass;
+            if (mine) Write(Alive(old) ? old : new State { flags = (old.flags & ~6) | 1 });
             File.Delete(backup);
         }
 

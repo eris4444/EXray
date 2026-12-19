@@ -70,7 +70,8 @@ namespace EXray.Core
         public string mode = "system";      // system | tun | manual
         public string routing = "global";   // global | country | custom
         public string country = "ir";
-        public bool blockAds, blockQuic, bypassLan = true;
+        public bool blockAds, blockQuic = true, bypassLan = true;
+        public int rev;                     // which defaults this file has seen, see Upgrade
         public string domainStrategy = "";
         public List<Rule> rules = new List<Rule>();
         public string remoteDns = "https://1.1.1.1/dns-query", directDns = "";
@@ -95,6 +96,9 @@ namespace EXray.Core
         public int winW, winH, winX = int.MinValue, winY = int.MinValue;
         public bool winMax;
         public long totalUp, totalDown;
+
+        /// <summary>1.1.1: QUIC is blocked unless someone turns it on. Before that it was off in every file, so nobody had chosen it.</summary>
+        public bool Upgrade() { if (rev >= 1) return false; rev = 1; blockQuic = true; return true; }
     }
 
     public static class Util

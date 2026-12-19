@@ -37,7 +37,9 @@ export class Globe {
     const r = this.stage.getBoundingClientRect(); if (!r.width) return; const d = Math.min(2, devicePixelRatio || 1); this.W = r.width; this.H = r.height; this.d = d;
     for (const c of [this.base, this.top]) { c.width = Math.round(r.width * d); c.height = Math.round(r.height * d); }
     this.R = Math.min(r.width * .45, r.height * .415); this.cx = r.width / 2; this.cy = r.height * .475;
-    const room = this.room?.(); if (room) { const free = r.height - room[0] - room[1]; this.R = Math.max(60, Math.min(r.width * .455, free / 2)); this.cy = room[0] + free / 2; } // what is kept free above and below this.dirty = true; this.wake();
+    // what is kept free above and below
+    const room = this.room?.(); if (room) { const free = r.height - room[0] - room[1]; this.R = Math.max(60, Math.min(r.width * .455, free / 2)); this.cy = room[0] + free / 2; }
+    this.dirty = true; this.wake();
   }
   /** s: {state, cc} */
   set(s) {

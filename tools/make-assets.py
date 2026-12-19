@@ -1,5 +1,6 @@
 """Regenerates the binary assets. Not needed for a normal build: the results are committed.
 usage: python make-assets.py icons
+       python make-assets.py phone <folder with Barlow-*.ttf and OFL.txt>
        python make-assets.py fonts <TwemojiMozilla.ttf> <Vazirmatn variable ttf> <OFL.txt>
        python make-assets.py world <countries json: [{id: ISO numeric, name, rings: [[[lon, lat], ...], ...]}, ...]>"""
 import json, math, os, sys
@@ -16,7 +17,7 @@ NUM = """4 AF 8 AL 10 AQ 12 DZ 16 AS 20 AD 24 AO 28 AG 31 AZ 32 AR 36 AU 40 AT 4
 ALPHA = dict(zip((int(x) for x in NUM[::2]), NUM[1::2]))
 
 
-def icons():
+def icons(phone=False):
     from PIL import Image, ImageChops, ImageDraw, ImageFilter
     S = 1024
 
@@ -43,6 +44,14 @@ def icons():
         edge = Image.new('RGBA', (S, S), (0, 0, 0, 0)); ImageDraw.Draw(edge).rounded_rectangle((40, 40, S - 40, S - 40), 232, outline=(150, 190, 208, 70), width=10)
         return Image.alpha_composite(img, edge)
 
+    if phone:  # the launcher cuts its own shape out of the two layers of 108 dp and shows the middle 72 dp
+        cold, warm = (104, 150, 172), (255, 162, 48); res = os.path.join(ROOT, 'android', 'res'); os.makedirs(os.path.join(res, 'mipmap-anydpi-v26'), exist_ok=True)
+        base = Image.new('RGB', (S, S)); d = ImageDraw.Draw(base)
+        for y in range(S): d.line([(0, y), (S, y)], fill=tuple(int((16, 34, 47)[i] * (1 - y / S) + (9, 20, 29)[i] * y / S) for i in range(3)))
+        a, b, w = 338, S - 338, 98; whole = ImageChops.add(base, ImageChops.add(beam(S, (a, b), (b, a), w, cold, 34), beam(S, (a, a), (b, b), w, warm, 34))); full = logo(cold, warm)
+        for name, k in (('mdpi', 1), ('hdpi', 1.5), ('xhdpi', 2), ('xxhdpi', 3), ('xxxhdpi', 4)):
+            o = os.path.join(res, 'mipmap-' + name); os.makedirs(o, exist_ok=True); full.resize((round(48 * k),) * 2, Image.LANCZOS).save(os.path.join(o, 'ic_launcher.png'), optimize=True); whole.resize((round(108 * k),) * 2, Image.LANCZOS).save(os.path.join(o, 'ic_layer.png'), optimize=True)
+        return
     cold, warm = (104, 150, 172), (255, 162, 48); full = logo(cold, warm); small = logo(cold, warm, glow=24, bold=40)
     sizes = [256, 128, 64, 48, 40, 32, 24, 20, 16]; frames = [(full if s >= 48 else small).resize((s, s), Image.LANCZOS) for s in sizes]
     frames[0].save(os.path.join(ROOT, 'assets', 'exray.ico'), sizes=[(s, s) for s in sizes], append_images=frames[1:])
@@ -50,6 +59,17 @@ def icons():
     for name, c, w in (('on', (150, 190, 208), (255, 170, 60)), ('off', (96, 116, 128), (96, 116, 128)), ('busy', (96, 116, 128), (255, 170, 60))):
         t = logo(c, w, glow=20, bold=56); fr = [t.resize((s, s), Image.LANCZOS) for s in (64, 48, 32, 24, 20, 16)]
         fr[0].save(os.path.join(IMG, 'tray-%s.ico' % name), sizes=[f.size for f in fr], append_images=fr[1:])
+
+
+def phone(barlow):
+    """The launcher icon and the Latin font of the Android app, which has no Bahnschrift."""
+    import shutil
+    from fontTools import subset
+    icons(True); out = os.path.join(ROOT, 'android', 'web', 'fonts'); os.makedirs(out, exist_ok=True)
+    for name, weight in (('Regular', 400), ('Medium', 500), ('SemiBold', 600)):
+        o = subset.Options(); o.flavor = 'woff'; o.layout_features = ['kern', 'liga', 'tnum', 'lnum', 'mark', 'ccmp']; f = subset.load_font(os.path.join(barlow, 'Barlow-%s.ttf' % name), o); s = subset.Subsetter(o); s.populate(unicodes=list(range(0x20, 0x17F)) + [0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026]); s.subset(f)
+        d = os.path.join(out, 'barlow-%d.woff' % weight); subset.save_font(f, d, o); print(os.path.basename(d), os.path.getsize(d) // 1024, 'KB')
+    shutil.copy(os.path.join(barlow, 'OFL.txt'), os.path.join(out, 'OFL-Barlow.txt'))
 
 
 def fonts(emoji, vazir, ofl):
@@ -110,4 +130,4 @@ def world(src):
     print('world.js', os.path.getsize(f) // 1024, 'KB', len(out), 'areas', len(mid), 'places'); print([c['name'] for c in data if not (str(c.get('id', '')).isdigit() and int(c['id']) in ALPHA)])
 
 
-if __name__ == '__main__': {'icons': icons, 'fonts': fonts, 'world': world}[sys.argv[1]](*sys.argv[2:])
+if __name__ == '__main__': {'icons': icons, 'phone': phone, 'fonts': fonts, 'world': world}[sys.argv[1]](*sys.argv[2:])
