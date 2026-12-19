@@ -92,4 +92,5 @@ async function old() {
   sh(`am startservice -a ${APP}.STOP -n ${APP}/${APP}.Tunnel`); ok('disconnects', await until(() => !tun(), 10000)); ok('direct internet works again', await until(() => web() === '204', 15000, 1000)); const rep = sh(`cat ${f}/errors.log 2>/dev/null | head -30`); ok('no error report', !rep || /No such/.test(rep), rep);
   const crash = sh('logcat -d -b crash').split('\n').filter(l => l.includes(APP)); ok('no crash', !crash.length, crash.slice(0, 12));
 }
+sh('settings put global hide_error_dialogs 1'); // a slow emulator reports its own launcher, on top of what is tested
 (+sh('getprop ro.build.version.sdk') < 28 ? old() : main()).catch(async e => { ok('the test finishes', false, e.message); try { shot('99-failed'); console.log(sh('logcat -d -t 400').split('\n').filter(l => /exray|mono|dotnet|AndroidRuntime|hev|chromium/i.test(l)).slice(-120).join('\n')); } catch { } }).finally(() => { srv.kill(); console.log(`${good} passed, ${bad} failed`); process.exit(bad ? 1 : 0); });

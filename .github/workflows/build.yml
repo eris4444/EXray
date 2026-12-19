@@ -106,6 +106,9 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
           script: node tests/phone.mjs out/EXray-Android-*-x64.apk xray/xray out/phone
       - uses: actions/upload-artifact@v4
