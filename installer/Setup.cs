@@ -177,18 +177,21 @@ namespace EXray.Setup
             Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); Registry.CurrentUser.DeleteSubKeyTree(SchemeKey, false); using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) if (k != null) k.DeleteValue("EXray", false);
             progress(0.85, "data"); if (data) Wipe(DataDir); progress(1, "done");
         }
+        public static bool waited; // a silent uninstall is waited for by the original Uninstall.exe, which then deletes itself
         static void RemoveFiles(string dir)
         {
-            foreach (string f in Top) { string p = Path.Combine(dir, f); if (File.Exists(p)) try { Retry(() => File.Delete(p)); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+            foreach (string f in Top) { string p = Path.Combine(dir, f); if (File.Exists(p)) try { if (f == "Uninstall.exe" && waited) File.Delete(p); else Retry(() => File.Delete(p)); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
             foreach (string d in Folders) Wipe(Path.Combine(dir, d)); try { if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
         /// <summary>The uninstaller cannot delete itself while it runs, so it continues from a copy in the temporary folder.</summary>
         public static int Relocate(string[] args, bool wait)
         {
             string dir = Path.GetDirectoryName(Me), t = Path.Combine(Path.GetTempPath(), "EXray-Uninstall-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".exe"); File.Copy(Me, t);
-            using (Process p = Process.Start(new ProcessStartInfo(t, string.Join(" ", args.Select(a => "\"" + a + "\"")) + " \"/from=" + dir + "\"") { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() })) { if (!wait) return 0; p.WaitForExit(); return p.ExitCode; }
+            using (Process p = Process.Start(new ProcessStartInfo(t, string.Join(" ", args.Select(a => "\"" + a + "\"")) + " \"/from=" + dir + "\"") { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() })) { if (!wait) return 0; p.WaitForExit(); if (p.ExitCode == 0) DeleteLater(Me, dir); return p.ExitCode; }
         }
-        public static void DeleteMe() { if (!Path.GetFileName(Me).StartsWith("EXray-Uninstall-")) return; Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c for /l %i in (1,1,20) do @(if exist \"" + Me + "\" (ping -n 2 127.0.0.1 >nul & del /f /q \"" + Me + "\" 2>nul))") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() }); }
+        public static void DeleteMe() { if (Path.GetFileName(Me).StartsWith("EXray-Uninstall-")) DeleteLater(Me, ""); }
+        /// <summary>Deletes a program file as soon as it has ended, then its folder if nothing else is in it.</summary>
+        static void DeleteLater(string file, string dir) { Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c for /l %i in (1,1,20) do @(if exist \"" + file + "\" (ping -n 2 127.0.0.1 >nul & del /f /q \"" + file + "\" 2>nul))" + (dir == "" ? "" : " & rmdir \"" + dir + "\"")) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() }); }
     }
 
     static class Program
@@ -204,7 +207,7 @@ namespace EXray.Setup
                 try
                 {
                     if (!o.Silent) return new View(o).Start();
-                    if (o.Uninstall) Work.Remove(o.From, o.DeleteData, (p, s) => { }); else { string d = Work.Target(o.Dir != "" ? o.Dir : Work.DefaultDir()); Work.Install(d, o.Desktop, (p, s) => { }); if (o.Launch) Work.Launch(d); }
+                    if (o.Uninstall) Work.waited = true; if (o.Uninstall) Work.Remove(o.From, o.DeleteData, (p, s) => { }); else { string d = Work.Target(o.Dir != "" ? o.Dir : Work.DefaultDir()); Work.Install(d, o.Desktop, (p, s) => { }); if (o.Launch) Work.Launch(d); }
                     return 0;
                 }
                 catch (Exception e) when (o.Silent) { Console.Error.WriteLine(e.Message); try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "EXray-Setup.log"), e.ToString()); } catch (IOException) { } return 1; }
