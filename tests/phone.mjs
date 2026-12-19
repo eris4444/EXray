@@ -35,7 +35,9 @@ async function attach(tries = 0) {
 }
 const shot = f => fs.writeFileSync(path.join(shots, f + '.png'), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));
 const screen = () => { sh('uiautomator dump /sdcard/ui.xml'); return sh('cat /sdcard/ui.xml'); };
-async function tap(re) { const m = await until(() => { for (const n of screen().match(/<node [^>]*>/g) || []) if (re.test(n)) return /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(n); }, 15000); if (!m) return false; sh(`input tap ${(+m[1] + +m[3]) >> 1} ${(+m[2] + +m[4]) >> 1}`); return true; }
+const spot = (xml, re) => { for (const n of xml.match(/<node [^>]*>/g) || []) if (re.test(n)) return /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(n); }, press = m => sh(`input tap ${(+m[1] + +m[3]) >> 1} ${(+m[2] + +m[4]) >> 1}`);
+/** Taps what `re` finds. When the launcher of a slow emulator "isn't responding", its message lies on top and is answered with Wait; one about EXray itself is left there, so the test fails. */
+async function tap(re) { const m = await until(() => { const x = screen(), hung = !/EXray isn/.test(x) && spot(x, /aerr_wait/); if (hung) press(hung); return !hung && spot(x, re); }, 30000); if (!m) return false; press(m); return true; }
 const open = () => sh(`am start -n ${APP}/${APP}.MainActivity`), id = n => p.ev(`S.servers.find(s=>s.name.includes('${n}'))?.id`);
 const connect = async n => { await p.ev(`call('connect',{id:${JSON.stringify(await id(n))}}).catch(e=>e.message)`); await p.until(`S.state.state==='on'&&S.state.ping>0||S.state.error`, 45000); return p.ev('S.state'); };
 // a program of its own, outside the app: whatever it opens has to come out of the tunnel
