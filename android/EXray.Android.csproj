@@ -20,8 +20,8 @@
     <UseNativeHttpHandler>false</UseNativeHttpHandler>
     <AndroidUseInterpreter>false</AndroidUseInterpreter>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <!-- features that are newer than the oldest supported Android are checked at run time -->
-    <NoWarn>$(NoWarn);CA1416;CS0649</NoWarn>
+    <!-- features that are newer than the oldest supported Android are checked at run time, and their older forms are still needed there -->
+    <NoWarn>$(NoWarn);CA1416;CA1422;CS0649</NoWarn>
     <DebugSymbols>false</DebugSymbols>
     <DebugType>none</DebugType>
     <ArchiveOnBuild>false</ArchiveOnBuild>
