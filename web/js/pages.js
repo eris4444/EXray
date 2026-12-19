@@ -1,14 +1,16 @@
 // Subscriptions, routing and activity.
-import { S, T, h, icon, call, run, ask, menu, bytes, ago, country, tr } from './core.js';
+import { S, T, h, icon, call, run, ask, menu, quota, ago, country, tr } from './core.js';
 import { seg } from './home.js';
 import { subDialog, ruleDialog, qrDialog } from './forms.js';
 import { go } from './app.js';
+import { knows, low, part, timeLeft } from './groups.js';
 
 export const toggle = (label, on, f) => { const b = h('button', { class: 'sw', role: 'switch', 'aria-checked': String(!!on), 'aria-label': label, onclick: () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); f(v, () => b.setAttribute('aria-checked', String(!v))); } }); return b; };
 export const line = (title, text, ...ctl) => h('div', { class: 'set' }, h('div', {}, h('h3', {}, title), text ? h('p', {}, text) : null), h('div', { class: 'ctl' }, ctl));
 /** Saves one setting; `undo` runs when the host refuses it. */
 export const save = (patch, undo) => run(call('settings', patch)).then(r => { if (!r && undo) undo(); return r; });
-const days = t => Math.ceil((t - Date.now() / 1000) / 86400);
+const date = t => new Intl.DateTimeFormat(S.fa ? 'fa-IR' : 'en-GB', { dateStyle: 'long', timeStyle: 'short' }).format(t * 1000);
+const fact = (k, v, cls = '') => h('div', { class: cls }, h('dt', {}, k), h('dd', {}, v));
 
 // ---------- subscriptions ----------
 export function subs() {
@@ -17,10 +19,12 @@ export function subs() {
     all.disabled = !S.subs.length || S.updating.size > 0; all.className = 'btn' + (S.updating.size ? ' busy' : ''); all.replaceChildren(icon('subs'), T('Update all', 'به‌روزرسانی همه'));
     if (!S.subs.length) { box.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, T('No subscriptions yet', 'هنوز اشتراکی نیست')), h('p', {}, T('A subscription is an address from your provider. EXray downloads its servers and keeps them current.', 'اشتراک یک آدرس از سرویس‌دهنده‌ی شماست. EXray سرورهایش را می‌گیرد و به‌روز نگه می‌دارد.')), h('div', { class: 'go' }, h('button', { class: 'btn main', onclick: () => subDialog() }, T('Add subscription', 'افزودن اشتراک'))))); return; }
     box.replaceChildren(...S.subs.map(s => {
-      const n = S.servers.reduce((a, x) => a + (x.sub === s.id ? 1 : 0), 0), busy = S.updating.has(s.id), up = h('button', { class: 'ico' + (busy ? ' spin' : ''), disabled: busy, title: T('Update', 'به‌روزرسانی'), 'aria-label': T('Update', 'به‌روزرسانی'), onclick: () => run(call('updateSubs', { ids: [s.id] })) }, icon('subs')), left = s.expire ? days(s.expire) : 0, part = s.total ? Math.min(100, s.used / s.total * 100) : 0;
+      const n = S.servers.reduce((a, x) => a + (x.sub === s.id ? 1 : 0), 0), busy = S.updating.has(s.id), up = h('button', { class: 'ico' + (busy ? ' spin' : ''), disabled: busy, title: T('Update', 'به‌روزرسانی'), 'aria-label': T('Update', 'به‌روزرسانی'), onclick: () => run(call('updateSubs', { ids: [s.id] })) }, icon('subs'));
       const more = h('button', { class: 'ico', 'aria-label': T('More', 'بیشتر'), onclick: () => menu(more, [['servers', T('Show its servers', 'نمایش سرورها'), () => go('servers', s.id)], ['edit', T('Edit', 'ویرایش'), () => subDialog(s)], ['copy', T('Copy address', 'کپی آدرس'), () => run(call('copy', { text: s.url }), T('Copied', 'کپی شد'))], ['qr', T('Show QR code', 'نمایش کد QR'), () => qrDialog({ text: s.url }, s.name)], s.web && ['link', T('Provider page', 'صفحه‌ی سرویس‌دهنده'), () => call('open', { url: s.web })], s.support && ['link', T('Support', 'پشتیبانی'), () => call('open', { url: s.support })], null, ['trash', T('Delete', 'حذف'), async () => { if (await ask(T('Delete subscription', 'حذف اشتراک'), T(`Delete “${s.name}” and its ${n} servers?`, `«${s.name}» و ${n} سرورش حذف شوند؟`), T('Delete', 'حذف'), true)) run(call('deleteSub', { id: s.id }), T('Deleted', 'حذف شد')); }, 'danger']]) }, icon('more'));
-      return h('div', { class: 'sub' }, h('h3', {}, h('bdi', {}, s.name || s.url)), h('div', { class: 'tools' }, up, more), h('div', { class: 'meta' }, h('span', {}, T(`${n} server${n === 1 ? '' : 's'}`, `${n} سرور`)), h('span', {}, T('Updated ', 'به‌روزرسانی: ') + ago(s.updated)), !s.enabled && h('span', {}, T('Automatic update is off', 'به‌روزرسانی خودکار خاموش است'))), s.error && h('div', { class: 'err sel' }, h('bdi', {}, tr(s.error))),
-        (s.total || s.expire || s.used) ? h('div', { class: 'use' + (part > 90 || (s.expire && left < 4) ? ' hot' : '') }, s.total ? h('i', { style: `--v:${part}%` }) : null, h('span', { class: 'num' }, s.total ? T(`${bytes(s.used)} of ${bytes(s.total)} used`, `${bytes(s.used)} از ${bytes(s.total)} مصرف شده`) : s.used ? T(`${bytes(s.used)} used`, `${bytes(s.used)} مصرف شده`) : ''), s.expire ? h('span', {}, left > 0 ? T(`${left} day${left === 1 ? '' : 's'} left`, `${left} روز مانده`) : T('Expired', 'تمام شده')) : null) : null);
+      return h('div', { class: 'sub' }, h('h3', {}, h('bdi', {}, s.name || s.url)), h('div', { class: 'tools' }, up, more), h('div', { class: 'meta' }, h('button', { class: 'lnk', onclick: () => go('servers', s.id) }, T(`${n} server${n === 1 ? '' : 's'}`, `${n} سرور`)), h('span', {}, T('Updated ', 'به‌روزرسانی: ') + ago(s.updated)), !s.enabled && h('span', {}, T('Automatic update is off', 'به‌روزرسانی خودکار خاموش است'))), s.error && h('div', { class: 'err sel' }, h('bdi', {}, tr(s.error))),
+        knows(s) ? h('div', { class: 'use' + (low(s) ? ' hot' : '') }, h('i', { class: s.total ? '' : 'free', role: 'img', 'aria-label': T('Data left', 'حجم باقی‌مانده') + ' ' + Math.round(100 - part(s)) + '%', style: `--v:${100 - part(s)}%` }), h('dl', {},
+          fact(T('Data left', 'حجم باقی‌مانده'), s.total ? quota(Math.max(0, s.total - s.used)) : T('Unlimited', 'نامحدود'), 'big'), fact(T('Time left', 'زمان باقی‌مانده'), s.expire ? timeLeft(s.expire, true) : T('No expiry', 'بدون انقضا'), 'big'),
+          fact(T('Used', 'مصرف شده'), quota(s.used) + (s.total ? T(` (${Math.round(part(s))}%)`, ` (${Math.round(part(s))}٪)`) : '')), s.total > 0 && fact(T('Total', 'حجم کل'), quota(s.total)), s.expire > 0 && fact(T('Ends on', 'تاریخ پایان'), date(s.expire)))) : s.updated > 0 && h('div', { class: 'use dim' }, T('This provider does not report data or time.', 'این سرویس‌دهنده حجم و زمان را اعلام نمی‌کند.')));
     }));
   }
   return { el, enter: draw, on: { lists: draw, updating: draw } };

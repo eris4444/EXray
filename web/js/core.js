@@ -30,8 +30,10 @@ const ICONS = {
 export function icon(n, cls = '') { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i ' + cls); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', ICONS[n]); s.append(p); return s; }
 
 // ---------- text ----------
-export function size(n) { if (n < 1000) return [String(Math.round(n)), 'B']; const u = ['KB', 'MB', 'GB', 'TB', 'PB']; let i = -1; do { n /= 1000; i++; } while (n >= 999.5 && i < 4); return [n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2), u[i]]; }
-export const bytes = n => S.fa ? '\u2066' + size(n).join(' ') + '\u2069' : size(n).join(' ');
+export function size(n, k = 1000) { if (n < 1000) return [String(Math.round(n)), 'B']; const u = ['KB', 'MB', 'GB', 'TB', 'PB']; let i = -1; do { n /= k; i++; } while (n >= 999.5 && i < 4); return [n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2), u[i]]; }
+export const bytes = (n, k) => S.fa ? '\u2066' + size(n, k).join(' ') + '\u2069' : size(n, k).join(' ');
+/** Data of a subscription. Panels count 1024, so a plan of 10 GB has to read 10 GB. */
+export const quota = n => bytes(n, 1024).replace(/(\.\d*?)0+(?= )/, '$1').replace('. ', ' ');
 export function span(sec) { const p = n => String(n).padStart(2, '0'), d = Math.floor(sec / 86400), hh = Math.floor(sec / 3600) % 24, m = Math.floor(sec / 60) % 60, s = Math.floor(sec % 60); return (d ? d + T('d ', ' روز ') : '') + (d || hh ? p(hh) + ':' : '') + p(m) + ':' + p(s); }
 export function ago(t) { if (!t) return T('never', 'هرگز'); const s = Date.now() / 1000 - t, f = new Intl.RelativeTimeFormat(S.fa ? 'fa' : 'en', { numeric: 'auto' }); return s < 60 ? T('just now', 'همین حالا') : s < 3600 ? f.format(-Math.floor(s / 60), 'minute') : s < 86400 ? f.format(-Math.floor(s / 3600), 'hour') : f.format(-Math.floor(s / 86400), 'day'); }
 export function country(cc) { try { return new Intl.DisplayNames([S.fa ? 'fa' : 'en'], { type: 'region' }).of(cc); } catch { return cc; } }

@@ -26,6 +26,7 @@ function frame() {
   const w = (op, label, ic, cls = '') => h('button', { class: 'w ' + cls, tabindex: -1, 'aria-label': label, 'data-op': op, onclick: () => call('win', { op }) }, icon(ic));
   const bar = h('div', { id: 'bar' },
     h('div', { class: 'brand' }, h('img', { src: 'img/logo.png', alt: '' }), 'EXray'), h('div', { class: 'grow' }), h('span', { id: 'new' }),
+    h('button', { class: 'lang', lang: S.fa ? 'en' : 'fa', title: S.fa ? 'Switch to English' : 'تغییر زبان به فارسی', onclick: () => run(call('settings', { lang: S.fa ? 'en' : 'fa' })) }, S.fa ? 'English' : 'فارسی'),
     w('min', T('Minimise', 'کوچک کردن'), 'min'), w('max', T('Maximise', 'بزرگ کردن'), S.win.max ? 'unmax' : 'max'), w('close', T('Close', 'بستن'), 'close', 'x'));
   bar.addEventListener('mousedown', e => { if (e.button || e.target.closest('button')) return; e.preventDefault(); call('win', { op: e.detail === 2 ? 'max' : 'drag' }); });
   bar.addEventListener('contextmenu', e => { if (!e.target.closest('button')) call('win', { op: 'menu' }); });

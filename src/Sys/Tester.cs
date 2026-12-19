@@ -36,19 +36,14 @@ namespace EXray.Sys
             return new HttpClient(h) { Timeout = TimeSpan.FromMilliseconds(timeoutMs) };
         }
         /// <summary>
-        /// Time to fetch a page through a local proxy port in ms, or -1. The best of two, so one slow handshake does not count.
+        /// Delay of a server in ms, or -1. One connection is opened and kept alive, then a small page is fetched over it a few
+        /// times and the best one counts: the number is the round trip itself, without the handshakes before it.
         /// It always opens a CONNECT tunnel: Xray holds back answers to plain HTTP proxy requests, which would add a false second.
         /// </summary>
         public static async Task<int> Delay(int port, string url, int timeoutMs, CancellationToken ct)
         {
             Uri u; if (!Uri.TryCreate(url, UriKind.Absolute, out u) || (u.Scheme != "http" && u.Scheme != "https")) return -1;
-            int first = await Probe(port, u, timeoutMs, ct).ConfigureAwait(false); if (first < 0) return -1;
-            int second = await Probe(port, u, timeoutMs, ct).ConfigureAwait(false); return second < 0 ? first : Math.Min(first, second);
-        }
-
-        static async Task<int> Probe(int port, Uri u, int timeoutMs, CancellationToken ct)
-        {
-            var sw = Stopwatch.StartNew();
+            int best = -1;
             using (var c = new TcpClient { NoDelay = true })
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
@@ -59,27 +54,49 @@ namespace EXray.Sys
                     {
                         await c.ConnectAsync(IPAddress.Loopback, port).ConfigureAwait(false); Stream s = c.GetStream();
                         string hp = (u.HostNameType == UriHostNameType.IPv6 ? "[" + u.DnsSafeHost + "]" : u.IdnHost) + ":" + u.Port;
-                        if (await Ask(s, "CONNECT " + hp + " HTTP/1.1\r\nHost: " + hp + "\r\n\r\n", limit.Token).ConfigureAwait(false) != 200) return -1;
+                        if ((await Ask(s, "CONNECT " + hp + " HTTP/1.1\r\nHost: " + hp + "\r\n\r\n", false, limit.Token).ConfigureAwait(false)).Code != 200) return -1;
                         if (u.Scheme == "https") { var ssl = new SslStream(s, false); await ssl.AuthenticateAsClientAsync(u.IdnHost).ConfigureAwait(false); s = ssl; }
-                        int code = await Ask(s, "GET " + u.PathAndQuery + " HTTP/1.1\r\nHost: " + u.Authority + "\r\nUser-Agent: EXray\r\nAccept: */*\r\nConnection: close\r\n\r\n", limit.Token).ConfigureAwait(false);
-                        return code >= 200 && code < 400 ? Math.Max(1, (int)sw.ElapsedMilliseconds) : -1;
+                        string get = "GET " + u.PathAndQuery + " HTTP/1.1\r\nHost: " + u.Authority + "\r\nUser-Agent: EXray\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n";
+                        for (int i = 0; i < 4; i++)
+                        {
+                            var sw = Stopwatch.StartNew(); Reply r = await Ask(s, get, true, limit.Token).ConfigureAwait(false);
+                            if (r.Code < 200 || r.Code >= 400) break;
+                            int ms = Math.Max(1, (int)sw.ElapsedMilliseconds);
+                            // Without TLS the first request also waits for the server to open the connection.
+                            best = best < 0 || (i == 1 && u.Scheme == "http") ? ms : Math.Min(best, ms);
+                            if (!r.Reusable) break;
+                        }
                     }
                     catch (Exception e) when (e is IOException || e is SocketException || e is ObjectDisposedException || e is InvalidOperationException || e is NullReferenceException || e is OperationCanceledException || e is System.Security.Authentication.AuthenticationException)
-                    { ct.ThrowIfCancellationRequested(); return -1; }
+                    { ct.ThrowIfCancellationRequested(); }
             }
+            return best;
         }
-        /// <summary>Sends a request and returns the status code once the whole header has arrived.</summary>
-        static async Task<int> Ask(Stream s, string request, CancellationToken ct)
+        struct Reply { public int Code; public bool Reusable; }
+        /// <summary>Sends a request and reads the answer, so that the connection is ready for the next one when the server allows it.</summary>
+        static async Task<Reply> Ask(Stream s, string request, bool body, CancellationToken ct)
         {
             byte[] q = System.Text.Encoding.ASCII.GetBytes(request); await s.WriteAsync(q, 0, q.Length, ct).ConfigureAwait(false);
-            var b = new byte[1]; var head = new System.Text.StringBuilder();
-            while (head.Length < 16384)
+            var b = new byte[1]; var head = new System.Text.StringBuilder(); bool whole = false;
+            while (head.Length < 16384 && !whole)
             {
                 if (await s.ReadAsync(b, 0, 1, ct).ConfigureAwait(false) == 0) break;
                 head.Append((char)b[0]); int n = head.Length;
-                if (n >= 4 && head[n - 1] == '\n' && head[n - 2] == '\r' && head[n - 3] == '\n' && head[n - 4] == '\r') break;
+                whole = n >= 4 && head[n - 1] == '\n' && head[n - 2] == '\r' && head[n - 3] == '\n' && head[n - 4] == '\r';
             }
-            string h = head.ToString(); int code; return h.StartsWith("HTTP/1.") && h.Length > 12 && int.TryParse(h.Substring(9, 3), out code) ? code : -1;
+            string h = head.ToString(); var r = new Reply { Code = -1 };
+            if (!h.StartsWith("HTTP/1.") || h.Length <= 12 || !int.TryParse(h.Substring(9, 3), out r.Code)) { r.Code = -1; return r; }
+            if (!body || !whole) return r;
+            long size = r.Code == 204 || r.Code == 304 ? 0 : -1; bool close = h.StartsWith("HTTP/1.0");
+            foreach (string l in h.Split('\n'))
+            {
+                string v = l.Trim().ToLowerInvariant(); long x;
+                if (size < 0 && v.StartsWith("content-length:") && long.TryParse(v.Substring(15).Trim(), out x)) size = x;
+                if (v.StartsWith("connection:") && v.Contains("close")) close = true;
+            }
+            if (close || size < 0 || size > 65536) return r;
+            var rest = new byte[4096]; while (size > 0) { int n = await s.ReadAsync(rest, 0, (int)Math.Min(size, rest.Length), ct).ConfigureAwait(false); if (n == 0) return r; size -= n; }
+            r.Reusable = true; return r;
         }
     }
 
@@ -94,7 +111,7 @@ namespace EXray.Sys
         {
             try
             {
-                using (var t = new TcpClient())
+                using (TcpClient t = Dialer(s.addr))
                 {
                     Task c = t.ConnectAsync(s.addr, s.port); if (await Task.WhenAny(c, Task.Delay(6000)).ConfigureAwait(false) != c) { Ignore(c); return ""; }
                     await c.ConfigureAwait(false); byte[] raw = null;
@@ -108,7 +125,13 @@ namespace EXray.Sys
                     using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(raw)).Replace("-", "").ToLowerInvariant();
                 }
             }
-            catch (SocketException) { return ""; } catch (IOException) { return ""; } catch (System.Security.Authentication.AuthenticationException) { return ""; } catch (ObjectDisposedException) { return ""; }
+            catch (SocketException) { return ""; } catch (IOException) { return ""; } catch (ArgumentException) { return ""; } catch (System.Security.Authentication.AuthenticationException) { return ""; } catch (ObjectDisposedException) { return ""; }
+        }
+        /// <summary>The plain constructor makes an IPv4 socket, which cannot reach a server given by an IPv6 address.</summary>
+        static TcpClient Dialer(string host)
+        {
+            IPAddress ip; if (!IPAddress.TryParse(host.Trim('[', ']'), out ip) || ip.AddressFamily != AddressFamily.InterNetworkV6) return new TcpClient();
+            var c = new TcpClient(AddressFamily.InterNetworkV6); c.Client.DualMode = true; return c;
         }
         static void Ignore(Task t) { t.ContinueWith(x => { var _ = x.Exception; }, TaskContinuationOptions.OnlyOnFaulted); }
 
@@ -121,7 +144,8 @@ namespace EXray.Sys
         {
             if (list.Count == 0) return; ct.ThrowIfCancellationRequested();
             // Complete configurations cannot share one process.
-            foreach (Server s in list.Where(x => x.proto == "custom").ToList()) { list.Remove(s); await One(s, set, tun, async port => result(s, await Http.Delay(port, set.testUrl, 8000, ct).ConfigureAwait(false)), () => result(s, -1), ct).ConfigureAwait(false); }
+            List<Server> whole = list.Where(x => x.proto == "custom").ToList(); list.RemoveAll(x => x.proto == "custom");
+            using (var few = new SemaphoreSlim(6)) await Task.WhenAll(whole.Select(async s => { await few.WaitAsync(ct).ConfigureAwait(false); try { await One(s, set, tun, async port => result(s, await Http.Delay(port, set.testUrl, 8000, ct).ConfigureAwait(false)), () => result(s, -1), ct).ConfigureAwait(false); } finally { few.Release(); } })).ConfigureAwait(false);
             if (list.Count == 0) return;
             Running r = null;
             try
@@ -187,7 +211,7 @@ namespace EXray.Sys
 
         public static async Task<int> TcpPing(Server s, CancellationToken ct)
         {
-            using (var t = new TcpClient())
+            using (TcpClient t = Dialer(s.addr))
             {
                 var sw = Stopwatch.StartNew(); Task c;
                 try { c = t.ConnectAsync(s.addr, s.port); if (await Task.WhenAny(c, Task.Delay(4000, ct)).ConfigureAwait(false) != c) { Ignore(c); ct.ThrowIfCancellationRequested(); return -1; } await c.ConfigureAwait(false); return Math.Max(1, (int)sw.ElapsedMilliseconds); }
@@ -208,7 +232,7 @@ namespace EXray.Sys
             try
             {
                 var plans = list.Select(Plan.For).ToList();
-                await Task.WhenAll(list.Where((s, i) => plans[i].Pin).Select(async s => { string p = await FetchPin(s).ConfigureAwait(false); lock (ctx.Pins) ctx.Pins[s.id] = p; })).ConfigureAwait(false);
+                await Task.WhenAll(list.SelectMany(CustomConfig.NeedPin).Select(async s => { string p = await FetchPin(s).ConfigureAwait(false); lock (ctx.Pins) ctx.Pins[s.id] = p; })).ConfigureAwait(false);
                 var sb = Enumerable.Range(0, list.Count).Where(i => plans[i].SingBox).ToList(); var xr = Enumerable.Range(0, list.Count).Where(i => !plans[i].SingBox).ToList();
                 var waits = new List<Task>();
                 if (sb.Count > 0)
@@ -219,7 +243,8 @@ namespace EXray.Sys
                 if (xr.Count > 0)
                 {
                     JObj cfg;
-                    if (xr.Count == 1 && list[xr[0]].proto == "custom") { ctx.MixedPort = r.Ports[xr[0]]; ctx.MetricsPort = Net.FreePorts(1)[0]; cfg = XrayConfig.Build(list[xr[0]], new Settings { logLevel = "error", routing = "global" }, ctx); }
+                    if (xr.Count == 1 && list[xr[0]].proto == "custom") { ctx.MixedPort = r.Ports[xr[0]]; ctx.MetricsPort = Net.FreePorts(1)[0]; ctx.Spare = Net.FreePorts(CustomConfig.PortsNeeded(list[0])); cfg = XrayConfig.Build(list[xr[0]], new Settings { logLevel = "error", routing = "global" }, ctx);
+                        if (ctx.SideServers.Count > 0) { CoreProcess q = Run(r, paths.SingBox, "run -c", SingBoxConfig.Build(ctx.SideServers, ctx.SidePorts, set, ctx, "fatal")); waits.Add(q.WaitReady(ctx.SidePorts.Last(), ct)); } }
                     else cfg = XrayConfig.BuildTest(xr.Select(i => list[i]).ToList(), xr.Select(i => r.Ports[i]).ToList(), Net.FreePorts(xr.Count), set, ctx);
                     CoreProcess p = Run(r, paths.Xray, "run -c", cfg); waits.Add(p.WaitReady(r.Ports[xr[xr.Count - 1]], ct));
                 }

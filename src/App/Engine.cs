@@ -71,13 +71,13 @@ namespace EXray.App
 
         async Task Start(Server s, CancellationToken ct)
         {
-            StopCores(); Settings set = store.Set; Plan plan = Plan.For(s);
-            List<int> free = Net.FreePorts(3); var c = new RunContext { MixedPort = Net.FreePort(set.port), MetricsPort = free[0], SingBoxPort = free[1], RelayPort = free[2], Tun = set.mode == "tun", SystemDns = Net.SystemDns() };
-            if (plan.Pin) c.Pins[s.id] = await Tester.FetchPin(s); ct.ThrowIfCancellationRequested();
+            StopCores(); Settings set = store.Set;
+            List<int> free = Net.FreePorts(3); var c = new RunContext { MixedPort = Net.FreePort(set.port), MetricsPort = free[0], SingBoxPort = free[1], RelayPort = free[2], Tun = set.mode == "tun", SystemDns = Net.SystemDns(), Spare = Net.FreePorts(CustomConfig.PortsNeeded(s)) };
+            foreach (Server v in CustomConfig.NeedPin(s)) c.Pins[v.id] = await Tester.FetchPin(v); ct.ThrowIfCancellationRequested();
             JObj cfg = XrayConfig.Build(s, set, c); string inTag = XrayConfig.InboundTag(cfg); int me = ++epoch; Action died = () => ui.Post(_ => { if (epoch == me && Now.state == "on") Crash("The core stopped"); }, null);
-            if (plan.SingBox)
+            if (c.SideServers.Count > 0)
             {
-                CoreProcess b = Run(paths.SingBox, "sing-box.json", SingBoxConfig.Build(new[] { s }, new[] { c.SingBoxPort }, set, c, set.logLevel), died); await b.WaitReady(c.SingBoxPort, ct);
+                CoreProcess b = Run(paths.SingBox, "sing-box.json", SingBoxConfig.Build(c.SideServers, c.SidePorts, set, c, set.logLevel), died); await b.WaitReady(c.SidePorts.Last(), ct);
             }
             CoreProcess x = Run(paths.Xray, "xray.json", cfg, died); await x.WaitReady(c.MixedPort, ct);
 
@@ -93,7 +93,7 @@ namespace EXray.App
                 if (set.mode == "system") proxy.Set(c.MixedPort); else proxy.Restore();
             }
             ct.ThrowIfCancellationRequested();
-            Now.state = "on"; Now.mode = set.mode; Now.port = c.MixedPort; Now.lanPort = set.lan ? XrayConfig.LanPort(c.MixedPort) : 0; Now.since = Util.Now(); Now.core = plan.SingBox ? "sing-box" : "Xray"; Now.plain = plan.Plain; Fire();
+            Now.state = "on"; Now.mode = set.mode; Now.port = c.MixedPort; Now.lanPort = set.lan ? XrayConfig.LanPort(c.MixedPort) : 0; Now.since = Util.Now(); Now.core = c.SideServers.Count > 0 ? "sing-box" : "Xray"; Now.plain = c.Plain; Fire();
             Count(c.MetricsPort, inTag, s.proto == "custom", life.Token); Health(s.id, life.Token);
         }
         CoreProcess Run(string exe, string file, JObj cfg, Action died)

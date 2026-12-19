@@ -24,9 +24,12 @@ const L = [
   `vless://${U}@uk.example.com:443?type=raw&security=reality&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&sid=6ba85179e30d4fc2&sni=www.microsoft.com&fp=chrome&flow=xtls-rprx-vision#${F('GB')}London`,
   `trojan://secret@us.example.com:443?sni=us.example.com#${F('US')}New%20York`, `hysteria2://secret@tr.example.com:8443?sni=tr.example.com#${F('TR')}${encodeURIComponent('استانبول')}`, `tuic://${U}:pw@sg.example.com:443?sni=sg.example.com#${F('SG')}Singapore`, `anytls://secret@jp.example.com:443?sni=jp.example.com#${F('JP')}Tokyo`
 ];
+// what Marzban and others send to clients they know: complete configurations, here without TLS at an address Xray takes for a public one
+const JSONS = ['Bare ws', 'Bare grpc'].map((remarks, i) => ({ remarks, inbounds: [{ tag: 'socks', port: 10808, protocol: 'socks' }], outbounds: [{ tag: 'proxy', protocol: i ? 'vmess' : 'vless', settings: { vnext: [{ address: '::ffff:127.0.0.1', port: i ? 31003 : 31001, users: [{ id: U, encryption: 'none' }] }] }, streamSettings: i ? { network: 'grpc', grpcSettings: { serviceName: 'g' } } : { network: 'ws', wsSettings: { path: '/ws' } } }], routing: { rules: [] } }));
 const many = Array.from({ length: 3000 }, (_, i) => `trojan://p${i}@host${i}.example.com:443#Node ${i}`);
 http.createServer((q, r) => {
   if (q.url.startsWith('/bad')) { r.writeHead(403); return r.end(); }
+  if (q.url.startsWith('/json')) { r.writeHead(200, { 'subscription-userinfo': 'upload=0; download=1000; total=0; expire=0' }); return r.end(JSON.stringify(JSONS)); }
   r.writeHead(200, { 'subscription-userinfo': `upload=3000000000; download=41000000000; total=100000000000; expire=${Math.floor(Date.now() / 1000) + 86400 * 17}`, 'profile-title': 'base64:' + b64('ERIS') }); r.end(b64((q.url.startsWith('/many') ? many : L).join('\n')));
 }).listen(31010, '127.0.0.1');
 
@@ -61,11 +64,17 @@ async function main() {
   // ---------- subscriptions and the add dialog ----------
   const sub = (url, name = '') => p.ev(`call('saveSub',{id:'',name:'${name}',url:'http://127.0.0.1:31010/${url}',ua:'',enabled:true})`);
   r = await sub('sub'); ok('subscription', r && r.ok === 1 && r.servers === L.length, r); ok('name and quota from the provider', await p.until(`S.subs[0].name==='ERIS'&&S.subs[0].total===1e11`, 3000));
-  r = await sub('bad'); ok('a refused subscription explains itself', r.errors.length === 1 && /403/.test(r.errors[0]), r); await p.page('subs'); await p.shot('02-subscriptions'); await p.ev(`call('deleteSub',{id:S.subs[1].id})`);
+  r = await sub('bad'); ok('a refused subscription explains itself', r.errors.length === 1 && /403/.test(r.errors[0]), r); await p.page('subs'); await p.ev(`call('deleteSub',{id:S.subs[1].id})`);
   await sub('many', 'Big'); await p.page('servers'); ok('3000 servers draw a few rows', await p.until(`S.servers.length===${L.length + 3000}&&$$('.row').length>5&&$$('.row').length<40`, 5000)); await p.ev(`call('deleteSub',{id:S.subs[1].id})`); ok('deleting a subscription removes its servers', await p.until(`S.servers.length===${L.length}`, 3000));
   const add = async t => { await clear(); await p.click('.head .btn.main'); await p.until(`document.activeElement.tagName==='TEXTAREA'`); await p.type(t); await p.click('dialog footer .main'); };
   await add(`socks://${b64('u:p')}@127.0.0.1:1#Sock`); await noDialog(); ok('link typed into the add dialog', await p.until(`S.servers.some(s=>s.name==='Sock')`, 3000)); ok('toast says so', /Added 1 server/.test(await toast()), await toast());
   await add('hello'); ok('nonsense is explained', (await toast()).length > 5); ok('escape closes the dialog', await escape());
+
+  // ---------- groups, quota, language ----------
+  await sub('json', 'Panel'); await p.until(`S.servers.some(s=>s.name==='Bare ws')`, 3000); const heads = `$$('.grp').map(g=>g.innerText.replace(/\\s+/g,' ').trim())`; const g = await p.until(`${heads}.length===3&&${heads}`, 3000); ok('servers are grouped by subscription', g && /^ERIS 8 52\.2 GB left 1[67] days left$/.test(g[0]) && /^Panel 2 Unlimited data No expiry$/.test(g[1]) && /^Added by hand 1$/.test(g[2]), await p.ev(heads)); await p.shot('03-groups');
+  const below = `(()=>{const t=e=>parseInt(e.style.top),g=$$('.grp').find(e=>/Panel/.test(e.innerText));return $$('.row').filter(r=>/Bare/.test(r.innerText)).every(r=>t(r)>t(g)&&t(r)<t(g)+74+58*2)})()`; ok('each server is under its own subscription', await p.ev(below)); await p.click('.grp .gn'); ok('a group closes', await p.until(`$$('.row').length===3`, 2000), await p.ev(`$$('.row').length`)); await p.page('home'); ok('also on the home page', await p.until(`$$('.side .grp').length===3&&$$('.side .mini').length===3`, 2000)); await p.click('.side .gn'); ok('and opens again', await p.until(`$$('.side .mini').length===11`, 2000));
+  await p.page('subs'); const t = await p.ev(`$('.sub').innerText.replace(/\\s+/g,' ')`); ok('subscription shows data and time', /Data left 52\.2 GB Time left 1[67] days.* left Used 41 GB \(44%\) Total 93\.1 GB Ends on/.test(t), t); await p.shot('02-subscriptions');
+  await p.click('#bar .lang'); ok('language button: Persian', await p.until(`document.documentElement.dir==='rtl'&&$('#bar .lang').innerText==='English'&&$('h1').innerText==='اشتراک‌ها'`, 3000)); await p.click('#bar .lang'); ok('language button: English', await p.until(`document.documentElement.dir==='ltr'&&$('h1').innerText==='Subscriptions'`, 3000)); await p.page('servers');
 
   // ---------- one server of every kind through the form ----------
   const edit = async id => { p.bg(`(await import('/js/forms.js')).serverDialog(${id || ''})`); await p.until(`!!$('dialog #f-proto')`); };
@@ -81,6 +90,10 @@ async function main() {
   await p.click('.row'); await p.key('KeyA', 65, 2); await p.key('Delete', 46); await p.until(`!!$('dialog')`); await p.click('dialog footer .danger'); ok('delete the selection', await p.until(`!S.servers.some(s=>s.name.startsWith('Hand'))`, 3000));
   p.bg(`(await import('/js/forms.js')).qrDialog({id:S.servers[0].id},'QR')`); ok('QR code', !!(await p.until(`!!$('.qr canvas')`))); await escape(); ok('a port that is not allowed is refused', /1024/.test(await p.ev(`call('settings',{port:80}).then(()=>'',e=>e.message)`)));
   await p.ev(`call('test',{ids:S.servers.slice(0,3).map(s=>s.id),kind:'real'})`); ok('delay test', await p.until(`S.servers.slice(0,3).every(s=>s.ping>0)`, 3000), await p.ev(`S.servers.slice(0,3).map(s=>s.ping)`));
+
+  // ---------- complete configurations without TLS ----------
+  await p.ev(`call('test',{ids:S.servers.filter(s=>s.name.startsWith('Bare')).map(s=>s.id),kind:'real'})`); ok('JSON without TLS answers', await p.until(`S.servers.filter(s=>s.name.startsWith('Bare')&&s.ping>0).length===2`, 9000), await p.ev(`S.servers.map(s=>[s.name,s.ping])`));
+  await connect(`S.servers.findIndex(s=>s.name==='Bare ws')`); ok('JSON without TLS connects through sing-box', await p.ev(`S.state.state==='on'&&S.state.ping>0&&S.state.core==='sing-box'`), await p.ev('S.state')); ok('and carries traffic', curl('-x', 'socks5h://127.0.0.1:20808', ...test204) === '204'); await p.ev(`call('disconnect')`); await p.ev(`call('deleteSub',{id:S.subs.find(x=>x.name==='Panel').id})`); await p.until(`!S.servers.some(s=>s.name.startsWith('Bare'))`, 3000);
 
   // ---------- connecting ----------
   await connect(0); ok('connects', await p.ev(`S.state.state==='on'&&S.state.ping>0`), await p.ev('S.state')); ok('traffic passes the local port', curl('-x', 'socks5h://127.0.0.1:20808', ...test204) === '204'); await connect(1); ok('switches on the same port', await p.ev(`S.state.port===20808&&S.state.server===S.servers[1].id`));

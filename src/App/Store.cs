@@ -136,10 +136,11 @@ namespace EXray.App
         static void Info(Subscription s, HttpResponseMessage r)
         {
             s.used = s.total = s.expire = 0;
+            s.info = Head(r, "subscription-userinfo").Contains("=");
             foreach (string kv in Head(r, "subscription-userinfo").Split(';'))
             {
                 int e = kv.IndexOf('='); double v; if (e < 0 || !double.TryParse(kv.Substring(e + 1).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) || v < 0 || v > 9e18) continue;
-                switch (kv.Substring(0, e).Trim().ToLowerInvariant()) { case "upload": case "download": s.used += (long)v; break; case "total": s.total = (long)v; break; case "expire": s.expire = (long)v; break; }
+                switch (kv.Substring(0, e).Trim().ToLowerInvariant()) { case "upload": case "download": s.used += (long)v; break; case "total": s.total = (long)v; break; case "expire": s.expire = (long)(v > 1e11 ? v / 1000 : v); break; }
             }
             string t = Head(r, "profile-title"); if (t.StartsWith("base64:")) t = ShareLinks.B64OrNull(t.Substring(7)) ?? "";
             if (s.name == "" && t != "") s.name = t.Trim();

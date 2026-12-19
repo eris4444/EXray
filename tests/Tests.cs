@@ -134,12 +134,13 @@ static class Tests
         Check("tls -> xray", !p("a.com:443?security=tls&type=ws").SingBox);
         Check("insecure ws -> sing-box", p("a.com:443?security=tls&type=ws&allowInsecure=1").SingBox);
         Check("insecure xhttp -> pin", p("a.com:443?security=tls&type=xhttp&allowInsecure=1").Pin);
-        Check("bare ws -> sing-box", p("a.com:80?type=ws").SingBox && p("a.com:80?type=ws").Plain);
+        Check("bare ws -> sing-box", p("a.com:80?type=ws").SingBox); Check("bare is not encrypted", Plan.Unencrypted(ShareLinks.Parse("vless://" + U + "@a.com:80?type=ws")) && !Plan.Unencrypted(ShareLinks.Parse("vless://" + U + "@a.com:80?type=ws&security=tls")));
         Check("bare xhttp -> relay", p("a.com:80?type=xhttp").Relay);
         Check("bare private", !p("192.168.1.5:80?type=xhttp").Relay);
         Check("vless encryption", !p("a.com:80?type=xhttp&encryption=mlkem768x25519plus.native.0rtt.x").Relay);
         Check("pinned -> xray", !p("a.com:443?security=tls&type=ws&allowInsecure=1&pcs=aa").SingBox);
         Check("vmess plain -> xray", !Plan.For(new Server { proto = "vmess", addr = "a.com", net = "ws" }).SingBox);
+        Check("ss none -> sing-box", Plan.For(new Server { proto = "ss", enc = "none", addr = "a.com" }).SingBox); Check("trojan bare", Plan.For(new Server { proto = "trojan", addr = "a.com", net = "ws" }).SingBox);
         Eq("sni from host", "h.com", XrayConfig.Sni(ShareLinks.Parse("vless://" + U + "@1.2.3.4:443?security=tls&type=ws&host=h.com")));
         Eq("no sni for ip", "", XrayConfig.Sni(ShareLinks.Parse("vless://" + U + "@1.2.3.4:443?security=tls")));
         Eq("reserved b64", "[1,2,3]", Json.Write(XrayConfig.Reserved("AQID"))); Eq("reserved list", "[1,2,3]", Json.Write(XrayConfig.Reserved("1, 2,3"))); Check("reserved bad", XrayConfig.Reserved("999,1,2") == null);
@@ -197,9 +198,9 @@ static class E2E
     /// <summary>Runs one server again with full logs, so a failure in CI explains itself.</summary>
     static async Task Debug(Paths paths, Server s, Settings set)
     {
-        var log = new List<string>(); int port = Net.FreePorts(1)[0]; var ctx = new RunContext(); Plan p = Plan.For(s); if (p.Pin) ctx.Pins[s.id] = await Tester.FetchPin(s);
-        JObj cfg = p.SingBox ? SingBoxConfig.Build(new[] { s }, new[] { port }, set, ctx, "trace") : XrayConfig.BuildTest(new[] { s }, new[] { port }, Net.FreePorts(1), set, ctx);
-        if (!p.SingBox) cfg["log"] = new JObj { { "loglevel", "debug" } };
+        var log = new List<string>(); int port = Net.FreePorts(1)[0]; var ctx = new RunContext { MixedPort = port, MetricsPort = Net.FreePorts(1)[0], Spare = Net.FreePorts(CustomConfig.PortsNeeded(s)) }; Plan p = Plan.For(s); foreach (Server v in CustomConfig.NeedPin(s)) ctx.Pins[v.id] = await Tester.FetchPin(v);
+        JObj cfg = s.proto == "custom" ? XrayConfig.Build(s, set, ctx) : p.SingBox ? SingBoxConfig.Build(new[] { s }, new[] { port }, set, ctx, "trace") : XrayConfig.BuildTest(new[] { s }, new[] { port }, Net.FreePorts(1), set, ctx);
+        if (!p.SingBox) cfg["log"] = new JObj { { "loglevel", "debug" } }; if (s.proto == "custom") Console.WriteLine(Json.Write(cfg));
         string f = Path.Combine(work, "debug.json"); File.WriteAllText(f, Json.Write(cfg)); Console.WriteLine("  ---- " + s.name);
         using (CoreProcess c = CoreProcess.Start(p.SingBox ? paths.SingBox : paths.Xray, "run -c \"" + f + "\"", core, l => { lock (log) log.Add(l); }))
         {
@@ -300,6 +301,31 @@ static class E2E
         add("tuic", "tuic://" + U + ":pw@127.0.0.1:" + sb("tuic", new JObj { { "users", JArr.Of(new JObj { { "uuid", U }, { "password", "pw" } }) }, { "congestion_control", "bbr" }, { "tls", stls("h3") } }) + "?sni=local.test&allow_insecure=1&congestion_control=bbr&udp_relay_mode=native");
         add("anytls", "anytls://pw@127.0.0.1:" + sb("anytls", new JObj { { "users", JArr.Of(new JObj { { "password", "pw" } }) }, { "tls", stls("") } }) + "?sni=local.test&insecure=1");
         Server cust = Importer.Parse("{\"remarks\":\"custom json\",\"outbounds\":[{\"tag\":\"proxy\",\"protocol\":\"vless\",\"settings\":{\"vnext\":[{\"address\":\"127.0.0.1\",\"port\":" + wsp + ",\"users\":[{\"id\":\"" + U + "\",\"encryption\":\"none\"}]}]},\"streamSettings\":{\"network\":\"ws\",\"wsSettings\":{\"path\":\"/w\"}}},{\"tag\":\"direct\",\"protocol\":\"freedom\"}]}", false).Servers[0]; cust.id = "cust"; list.Add(cust);
+        // ---------- everything without TLS, at an address Xray takes for a public one ----------
+        string host6 = "[::ffff:127.0.0.1]:", pub = U + "@" + host6;
+        int gp = inb("vless", "grpc", vl(), new JObj { { "grpcSettings", new JObj { { "serviceName", "svc" } } } }), hp = inb("vless", "httpupgrade", vl(), new JObj { { "httpupgradeSettings", new JObj { { "path", "/h" } } } }), rp = inb("vless", "raw", vl(), new JObj()), tb = inb("trojan", "raw", tj(), new JObj()), tw = inb("trojan", "ws", tj(), new JObj { { "wsSettings", new JObj { { "path", "/t" } } } }), vw = inb("vmess", "ws", vm(), new JObj { { "wsSettings", new JObj { { "path", "/v" } } } });
+        int op = inb("vless", "raw", vl(), new JObj { { "rawSettings", new JObj { { "header", new JObj { { "type", "http" } } } } } }), kp = inb("vless", "kcp", vl(), new JObj { { "finalmask", new JObj { { "udp", JArr.Of(new JObj { { "type", "mkcp-legacy" }, { "settings", new JObj() } }) } } } });
+        int wt = inb("vless", "ws", vl(), new JObj { { "security", "tls" }, { "tlsSettings", tls() }, { "wsSettings", new JObj { { "path", "/w" } } } }), xt = inb("vless", "xhttp", vl(), new JObj { { "security", "tls" }, { "tlsSettings", new JObj { { "alpn", JArr.Of("h2") }, { "certificates", tls()["certificates"] } } }, { "xhttpSettings", new JObj { { "path", "/x" } } } });
+        int sn = sb("shadowsocks", new JObj { { "method", "none" }, { "password", "" } });
+        add("bare vless raw", "vless://" + pub + rp + "?type=tcp&security=none"); add("bare vless grpc", "vless://" + pub + gp + "?type=grpc&serviceName=svc"); add("bare vless httpupgrade", "vless://" + pub + hp + "?type=httpupgrade&path=/h&host=x.com");
+        add("bare vless http header", "vless://" + pub + op + "?type=tcp&headerType=http&host=x.com"); add("bare vless kcp", "vless://" + pub + kp + "?type=kcp"); add("bare trojan raw", "trojan://pw@" + host6 + tb + "?security=none"); add("bare trojan ws", "trojan://pw@" + host6 + tw + "?security=none&type=ws&path=/t&host=x.com");
+        add("bare vmess ws", "vmess://" + pub + vw + "?type=ws&path=/v&host=x.com"); add("bare shadowsocks none", "ss://" + Convert.ToBase64String(Encoding.UTF8.GetBytes("none:")) + "@" + host6 + sn);
+
+        // the same as complete configurations, the way panels send them
+        Action<string, string, string, int, string, string> full = (name, proto, user, port, stream, more) =>
+        {
+            string st = proto == "trojan" || proto == "shadowsocks" ? "{\"servers\":[{\"address\":\"::ffff:127.0.0.1\",\"port\":" + port + "," + user + "}]}" : "{\"vnext\":[{\"address\":\"::ffff:127.0.0.1\",\"port\":" + port + ",\"users\":[{\"id\":\"" + U + "\"" + user + "}]}]}";
+            Server s = Importer.Parse("{\"remarks\":\"x\",\"log\":{},\"inbounds\":[{\"tag\":\"socks\",\"port\":10808,\"protocol\":\"socks\"},{\"tag\":\"http\",\"port\":10809,\"protocol\":\"http\"}],\"outbounds\":[{\"tag\":\"proxy\",\"protocol\":\"" + proto + "\",\"settings\":" + st + ",\"streamSettings\":{" + stream + "},\"mux\":{\"enabled\":false}},{\"tag\":\"frag\",\"protocol\":\"freedom\",\"settings\":{\"fragment\":{\"packets\":\"1-1\",\"length\":\"20-40\",\"interval\":\"1-2\"}}}]" + more + "}", false).Servers.Single();
+            s.name = s.id = name; list.Add(s);
+        };
+        const string E = ",\"encryption\":\"none\"", W = "\"network\":\"ws\",\"wsSettings\":{\"path\":\"/w\",\"headers\":{\"Host\":\"x.com\"}}";
+        full("json bare vless ws", "vless", E, wsp, W, ",\"routing\":{\"rules\":[]}"); full("json bare vless ws old style", "vless", ",\"flow\":\"none\"", wsp, W + ",\"security\":\"none\"", "");
+        full("json bare vless ws balancer", "vless", E, wsp, W, ",\"burstObservatory\":{\"subjectSelector\":[\"proxy\"],\"pingConfig\":{\"destination\":\"http://203.0.113.7/ok\",\"interval\":\"1m\",\"timeout\":\"3s\",\"sampling\":1}},\"routing\":{\"balancers\":[{\"tag\":\"b\",\"selector\":[\"proxy\"],\"fallbackTag\":\"proxy\",\"strategy\":{\"type\":\"leastLoad\"}}],\"rules\":[{\"type\":\"field\",\"inboundTag\":[\"socks\",\"http\"],\"balancerTag\":\"b\"}]}");
+        full("json bare vless raw", "vless", E, rp, "\"network\":\"tcp\"", ""); full("json bare vless grpc", "vless", E, gp, "\"network\":\"grpc\",\"grpcSettings\":{\"serviceName\":\"svc\"}", ""); full("json bare vless httpupgrade", "vless", E, hp, "\"network\":\"httpupgrade\",\"httpupgradeSettings\":{\"path\":\"/h\"}", "");
+        full("json bare vless xhttp", "vless", E, xp, "\"network\":\"xhttp\",\"xhttpSettings\":{\"path\":\"/x\"}", ",\"routing\":{\"rules\":[{\"type\":\"field\",\"network\":\"tcp,udp\",\"outboundTag\":\"proxy\"}]}"); full("json bare vless http header", "vless", E, op, "\"network\":\"tcp\",\"tcpSettings\":{\"header\":{\"type\":\"http\",\"request\":{\"path\":[\"/\"],\"headers\":{\"Host\":[\"x.com\"]}}}}", "");
+        full("json bare vless kcp", "vless", E, kp, "\"network\":\"kcp\",\"finalmask\":{\"udp\":[{\"type\":\"mkcp-legacy\",\"settings\":{}}]}", ""); full("json bare vless ws fragment", "vless", E, wsp, W + ",\"sockopt\":{\"dialerProxy\":\"frag\"}", "");
+        full("json bare trojan ws", "trojan", "\"password\":\"pw\"", tw, "\"network\":\"ws\",\"wsSettings\":{\"path\":\"/t\"}", ""); full("json bare vmess ws", "vmess", ",\"security\":\"auto\"", vw, "\"network\":\"ws\",\"wsSettings\":{\"path\":\"/v\"}", ""); full("json shadowsocks none", "shadowsocks", "\"method\":\"none\",\"password\":\"\"", sn, "\"network\":\"tcp\"", "");
+        full("json insecure vless ws", "vless", E, wt, W + ",\"security\":\"tls\",\"tlsSettings\":{\"serverName\":\"local.test\",\"allowInsecure\":true}", ""); full("json insecure vless xhttp", "vless", E, xt, "\"network\":\"xhttp\",\"xhttpSettings\":{\"path\":\"/x\"},\"security\":\"tls\",\"tlsSettings\":{\"serverName\":\"local.test\",\"alpn\":[\"h2\"],\"allowInsecure\":true}", "");
         int bad = list.Count; add("BROKEN key", "vless://" + at + "1?security=reality&pbk=notakey&sni=a"); add("BROKEN port closed", "vless://" + at + next());
 
         JObj allow = new JObj { { "redirect", "127.0.0.1:" + web }, { "finalRules", JArr.Of(new JObj { { "action", "allow" } }) } };
@@ -317,23 +343,24 @@ static class E2E
 
             // the same servers with fragment, mux and the full routing configuration
             foreach (string routing in new[] { "global", "country" })
-                foreach (Server s in list.Where(x => x.name == "vless raw tls pinned (xray)" || x.name == "tuic" || x.name == "vless xhttp plain public address (relay)" || x.name == "vmess raw" || x.name == "wireguard" || x.name == "custom json"))
+                foreach (Server s in list.Where(x => x.name == "vless raw tls pinned (xray)" || x.name == "tuic" || x.name == "vless xhttp plain public address (relay)" || x.name == "vmess raw" || x.name == "wireguard" || x.name == "custom json" || x.name == "json bare vless ws" || x.name == "json bare vless xhttp"))
                 {
                     var st = new Settings { routing = routing, fragment = true, mux = true, blockAds = true, blockQuic = true, bypassLan = false, lan = true, lanUser = "a", lanPass = "b", country = routing == "country" ? "ir" : "cn" };
                     st.rules.Add(new Rule { domains = "example.org, *.foo.com, word", ips = "8.8.8.8, 10.9.0.0/16", ports = "80,1000-2000", outbound = "block", process = "curl.exe" });
-                    var pp = Net.FreePorts(4); var ctx = new RunContext { MixedPort = pp[0], MetricsPort = pp[1], SingBoxPort = pp[2], RelayPort = pp[3] }; var procs = new List<CoreProcess>(); string err = ""; int ms = -1; long up = 0;
+                    var pp = Net.FreePorts(4); var ctx = new RunContext { MixedPort = pp[0], MetricsPort = pp[1], SingBoxPort = pp[2], RelayPort = pp[3], Spare = Net.FreePorts(CustomConfig.PortsNeeded(s)) }; var procs = new List<CoreProcess>(); string err = ""; int ms = -1; long up = 0;
                     try
                     {
                         JObj cfg = XrayConfig.Build(s, st, ctx); string f = Path.Combine(work, "full.json"); File.WriteAllText(f, Json.Write(cfg, true));
-                        if (Plan.For(s).SingBox) { string g = Path.Combine(work, "fsb.json"); File.WriteAllText(g, Json.Write(SingBoxConfig.Build(new[] { s }, new[] { pp[2] }, st, ctx, "warning"))); procs.Add(CoreProcess.Start(paths.SingBox, "run -c \"" + g + "\"", core)); await procs[0].WaitReady(pp[2], CancellationToken.None); }
+                        if (ctx.SideServers.Count > 0) { string g = Path.Combine(work, "fsb.json"); File.WriteAllText(g, Json.Write(SingBoxConfig.Build(ctx.SideServers, ctx.SidePorts, st, ctx, "warning"))); procs.Add(CoreProcess.Start(paths.SingBox, "run -c \"" + g + "\"", core)); await procs[0].WaitReady(ctx.SidePorts.Last(), CancellationToken.None); }
                         procs.Add(CoreProcess.Start(paths.Xray, "run -c \"" + f + "\"", core)); await procs.Last().WaitReady(pp[0], CancellationToken.None);
                         ms = await Http.Delay(pp[0], set.testUrl, 8000, CancellationToken.None);
-                        using (var c = Http.Client(0, 4000)) { JObj v = Json.ParseObj(await c.GetStringAsync("http://127.0.0.1:" + pp[1] + "/debug/vars")); up = v.Obj("stats").Obj("inbound").Obj("in").Long("uplink"); }
+                        using (var c = Http.Client(0, 4000)) { JObj v = Json.ParseObj(await c.GetStringAsync("http://127.0.0.1:" + pp[1] + "/debug/vars")); up = v.Obj("stats").Obj("inbound").Obj(XrayConfig.InboundTag(cfg)).Long("uplink"); }
                     }
                     catch (Exception e) { err = e.Message; }
                     finally { foreach (var p in procs) p.Dispose(); }
                     check("full " + routing + " " + s.name, ms > 0 && up > 0, err + " delay " + ms + " up " + up);
                 }
+            check("tcp ping ipv6", await Tester.TcpPing(new Server { addr = "::ffff:127.0.0.1", port = wsp }, CancellationToken.None) > 0 || !System.Net.Sockets.Socket.OSSupportsIPv6, ""); check("tcp ping", await Tester.TcpPing(new Server { addr = "127.0.0.1", port = wsp }, CancellationToken.None) > 0, "");
             // what the TUN helper will be given
             string tf = Path.Combine(work, "tun.json"); var ts = new Settings { routing = "country", remoteDns = "https://dns.google/dns-query" }; ts.rules.Add(new Rule { process = "steam.exe", outbound = "direct", ports = "27015-27030" }); ts.rules.Add(new Rule { process = "ads", outbound = "block" });
             File.WriteAllText(tf, Json.Write(SingBoxConfig.Tun(ts, new RunContext { MixedPort = 20808, SystemDns = "192.168.1.1" }, new[] { paths.Xray, paths.SingBox }), true)); string chk = Cmd("sing-box.exe", "check -c \"" + tf + "\""); check("tun config", chk.Trim() == "", chk);

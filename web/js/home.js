@@ -3,6 +3,7 @@ import { S, T, h, icon, call, run, size, bytes, span, flagOf, ccOf, nameOf, kind
 import { Globe } from './globe.js';
 import { addDialog } from './forms.js';
 import { go } from './app.js';
+import { groupsOf, groupHead, isOpen } from './groups.js';
 
 export const flag = s => { const c = ccOf(s); return c ? h('span', { class: 'flag' }, flagOf(c)) : h('span', { class: 'flag none' }, icon('home')); };
 export function pingEl(s) {
@@ -36,10 +37,10 @@ export function home() {
   function state() {
     const s = S.state, on = s.state === 'on', busy = s.state === 'connecting' || s.state === 'reconnecting', c = cur(); el.className = 'home ' + (on ? 'on' : busy ? 'busy' : 'off');
     st.textContent = on && !s.checking && s.ping < 0 ? T('No answer', 'بی‌پاسخ') : on ? T('Connected', 'متصل') : s.state === 'connecting' ? T('Connecting…', 'در حال اتصال…') : busy ? T('Reconnecting…', 'اتصال دوباره…') : T('Not connected', 'قطع');
-    const bad = !on && !busy && s.error; sub.className = bad || (on && !s.checking && (s.ping < 0 || s.plain)) ? 'err sel' : '';
+    const bad = !on && !busy && s.error; sub.className = bad || (on && !s.checking && s.ping < 0) ? 'err sel' : '';
     sub.textContent = bad ? tr(s.error) : on ? (s.checking ? T('Checking the connection…', 'در حال بررسی اتصال…') : s.ping < 0 ? T('This server does not answer. Try another one.', 'این سرور جواب نمی‌دهد. سرور دیگری را امتحان کنید.') : s.plain ? T('This server does not encrypt your traffic.', 'این سرور ترافیک شما را رمز نمی‌کند.') : { system: T('Windows and your browsers use the tunnel.', 'ویندوز و مرورگرها از تونل رد می‌شوند.'), tun: T('Every program uses the tunnel.', 'همه‌ی برنامه‌ها از تونل رد می‌شوند.'), manual: T('Programs set to the local port use the tunnel.', 'برنامه‌های تنظیم‌شده روی پورت محلی از تونل رد می‌شوند.') }[s.mode]) : busy ? nameOf(c) : S.servers.length ? T('Your traffic leaves directly, without a tunnel.', 'ترافیک شما بدون تونل و مستقیم می‌رود.') : T('Add a server or subscription to begin.', 'برای شروع یک سرور یا اشتراک اضافه کنید.');
     fire.textContent = on ? T('Disconnect', 'قطع اتصال') : busy ? T('Cancel', 'انصراف') : S.servers.length ? T('Connect', 'اتصال') : T('Add server', 'افزودن سرور');
-    pick.replaceChildren(...(c ? [flag(c), h('div', {}, h('b', {}, h('bdi', {}, nameOf(c))), h('small', {}, kindOf(c))), pingEl(on && s.ping ? { ...c, ping: s.ping } : c)] : [h('div', {}, h('b', {}, T('No servers yet', 'هنوز سروری نیست')), h('small', {}, T('Paste a link with Ctrl+V', 'لینک را با Ctrl+V بچسبانید')))]));
+    pick.replaceChildren(...(c ? [flag(c), h('div', {}, h('b', { dir: 'auto' }, nameOf(c)), h('small', {}, kindOf(c))), pingEl(on && s.ping ? { ...c, ping: s.ping } : c)] : [h('div', {}, h('b', {}, T('No servers yet', 'هنوز سروری نیست')), h('small', {}, T('Paste a link with Ctrl+V', 'لینک را با Ctrl+V بچسبانید')))]));
     const cc = on ? s.cc || ccOf(c) : ccOf(c); to.textContent = cc ? country(cc) : ''; globe.set({ state: s.state, cc }); clock(); data(); fact();
   }
   function clock() { time.textContent = S.state.state === 'on' ? span(Math.max(0, Date.now() / 1000 - S.state.since)) : ''; }
@@ -56,9 +57,12 @@ export function home() {
     mode.set(S.settings.mode);
   }
   function quick() {
-    const c = cur(), l = [...S.servers].sort((a, b) => (b.fav - a.fav) || ((a.ping > 0 ? a.ping : a.ping < 0 ? 1e7 : 1e6) - (b.ping > 0 ? b.ping : b.ping < 0 ? 1e7 : 1e6))).slice(0, 80);
+    const c = cur(), by = (a, b) => (b.fav - a.fav) || ((a.ping > 0 ? a.ping : a.ping < 0 ? 1e7 : 1e6) - (b.ping > 0 ? b.ping : b.ping < 0 ? 1e7 : 1e6)), at = list.scrollTop, g = groupsOf(S.servers), MAX = 60;
+    const row = s => h('button', { class: 'mini' + (c === s ? ' cur' : ''), 'data-id': s.id, title: s.name, 'aria-current': c === s ? 'true' : null, onclick: () => run(call('connect', { id: s.id })) }, flag(s), h('b', { dir: 'auto' }, nameOf(s)), pingEl(s));
     best.classList.toggle('spin', S.testing?.kind === 'best'); best.disabled = !S.servers.length;
-    list.replaceChildren(...(l.length ? l.map(s => h('button', { class: 'mini' + (c === s ? ' cur' : ''), 'data-id': s.id, title: s.name, 'aria-current': c === s ? 'true' : null, onclick: () => run(call('connect', { id: s.id })) }, flag(s), h('b', {}, h('bdi', {}, nameOf(s))), pingEl(s))) : [h('div', { class: 'empty' }, h('p', {}, T('Servers you add appear here. Share links, subscription addresses and configuration files all work.', 'سرورهایی که اضافه کنید اینجا می‌آیند. لینک سرور، آدرس اشتراک و فایل کانفیگ همه قبول می‌شود.')))]));
+    if (S.subs.length) list.replaceChildren(...g.map(([x, l]) => { const id = x ? x.id : ''; return h('section', {}, groupHead(x, l.length, l, quick), isOpen(id) && [...l].sort(by).slice(0, MAX).map(row), isOpen(id) && l.length > MAX && h('button', { class: 'mini all', onclick: () => go('servers', x ? x.id : 'mine') }, T(`Show all ${l.length}`, `نمایش هر ${l.length} سرور`))); }));
+    else list.replaceChildren(...(S.servers.length ? [...S.servers].sort(by).slice(0, 80).map(row) : [h('div', { class: 'empty' }, h('p', {}, T('Servers you add appear here. Share links, subscription addresses and configuration files all work.', 'سرورهایی که اضافه کنید اینجا می‌آیند. لینک سرور، آدرس اشتراک و فایل کانفیگ همه قبول می‌شود.')))]));
+    list.scrollTop = at;
   }
   // the last two minutes of traffic
   function draw() {
@@ -71,7 +75,7 @@ export function home() {
   let soon = 0; const later = () => { soon ||= setTimeout(() => { soon = 0; state(); quick(); }, 250); };
   return {
     el, enter() { globe.resize(); all(); }, leave() { clearInterval(t); clearTimeout(soon); globe.stop(); },
-    on: { state: all, traffic: data, lists: all, settings: () => { fact(); state(); }, tests: later, testing: later, theme: () => { globe.theme(); draw(); } },
+    on: { state: all, traffic: data, lists: all, settings: () => { fact(); state(); }, tests: later, testing: later, updating: quick, theme: () => { globe.theme(); draw(); } },
     key(e) { if (e.key === 'Enter' && e.target === document.body) press(); }
   };
 }

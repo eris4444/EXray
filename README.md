@@ -27,8 +27,9 @@ To install without a window: `EXray-Setup-x.y.z.exe /S`, with an optional `"/D=D
 | Import | Share links, subscriptions, Base64 lists, Clash and Clash Meta YAML, sing-box JSON, Xray JSON, SIP008, WireGuard files, QR codes on the screen, drag and drop, `exray://` links |
 | Modes | Windows proxy, full tunnel (TUN) for every program, or only a local SOCKS5 and HTTP port |
 | Routing | Everything, home country direct, or your own rules by site, address, port and program; advertising and QUIC blocking |
-| Tests | Real delay through each server, TCP ping, download speed, connect to the fastest, automatic change when a server stops answering |
-| Subscriptions | Quota, days left, automatic updates, User-Agent choice, downloads directly or through the tunnel |
+| Tests | Real delay through each server over a kept-alive connection, TCP ping, download speed, connect to the fastest, automatic change when a server stops answering |
+| Without TLS | VLESS and Trojan without TLS, also inside JSON configurations: what current Xray versions refuse runs through sing-box or a local relay |
+| Subscriptions | Servers grouped by subscription, data and time left, end date, automatic updates, User-Agent choice, downloads directly or through the tunnel |
 | Also | TLS fragment, mux, sharing with phones on your network, live list of connections per program, backup and restore, tray menu, English and Persian, dark and light |
 
 Two cores work together. Xray handles routing, statistics and most protocols. sing-box handles the virtual network card and the protocols Xray does not speak. EXray picks the right one for each server.

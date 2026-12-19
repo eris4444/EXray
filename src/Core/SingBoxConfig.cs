@@ -108,9 +108,12 @@ namespace EXray.Core
             return ok.Contains(fp) ? fp : "chrome";
         }
 
+        /// <summary>Without this sing-box introduces itself as a Go program, which some CDNs turn away.</summary>
+        public const string Browser = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+
         static JObj Transport(Server s)
         {
-            string host = Util.First(s.host, s.tls != "" ? s.sni : "", s.addr), path = Util.First(s.path, "/");
+            string host = XrayConfig.HostOf(s), path = Util.First(s.path, "/");
             switch (s.net)
             {
                 case "ws":
@@ -121,10 +124,10 @@ namespace EXray.Core
                         foreach (string kv in path.Substring(q + 1).Split('&')) if (!(kv.StartsWith("ed=") && int.TryParse(kv.Substring(3), out ed))) keep.Add(kv);
                         path = path.Substring(0, q) + (keep.Count > 0 ? "?" + string.Join("&", keep) : "");
                     }
-                    var w = new JObj { { "type", "ws" }, { "path", path }, { "headers", new JObj { { "Host", host } } } };
+                    var w = new JObj { { "type", "ws" }, { "path", path }, { "headers", new JObj { { "Host", host }, { "User-Agent", Browser } } } };
                     if (ed > 0) { w["max_early_data"] = ed; w["early_data_header_name"] = "Sec-WebSocket-Protocol"; }
                     return w;
-                case "httpupgrade": return new JObj { { "type", "httpupgrade" }, { "host", host }, { "path", path } };
+                case "httpupgrade": return new JObj { { "type", "httpupgrade" }, { "host", host }, { "path", path }, { "headers", new JObj { { "User-Agent", Browser } } } };
                 case "grpc": return new JObj { { "type", "grpc" }, { "service_name", s.path } };
                 default: return null;
             }

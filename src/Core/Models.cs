@@ -48,7 +48,8 @@ namespace EXray.Core
         public string id = "", name = "", url = "", ua = "";
         public bool enabled = true;
         public long updated;               // unix seconds
-        public long used, total, expire;   // from the subscription-userinfo header
+        public long used, total, expire;   // from the subscription-userinfo header, 0 = no limit
+        public bool info;                  // the provider sent that header
         public string web = "", support = "", error = "";
         public int hours;                  // update interval requested by the provider
     }

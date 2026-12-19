@@ -12,6 +12,13 @@ namespace EXray.Core
         public bool Tun;
         public string SystemDns = "";                                   // DNS server of the physical network
         public Dictionary<string, string> Pins = new Dictionary<string, string>(); // server id -> certificate SHA-256 read from the server
+        public List<int> Spare = new List<int>();                       // free ports for complete configurations
+        public int NextPort(int n) { return n < Spare.Count ? Spare[n] : 20010 + n; }
+
+        // Filled in while building: what sing-box has to serve next to Xray.
+        public List<Server> SideServers = new List<Server>(); public List<int> SidePorts = new List<int>();
+        public void Side(Server s, int port) { SideServers.Add(s); SidePorts.Add(port); }
+        public bool Plain;                                              // the server does not encrypt the traffic
     }
 
     /// <summary>How a server has to be run. New Xray versions refuse some setups that are still common, so those take another path.</summary>
@@ -20,7 +27,15 @@ namespace EXray.Core
         public bool SingBox;   // run through sing-box
         public bool Relay;     // unencrypted transport that only Xray speaks: dial it through a local relay
         public bool Pin;       // "allow insecure" on a transport only Xray speaks: pin the certificate the server presents
-        public bool Plain;     // traffic to the server is not encrypted by TLS
+
+        /// <summary>VLESS or Trojan without TLS to a public address, which Xray refuses to dial.</summary>
+        public static bool Bare(Server s) { return s.tls == "" && (s.proto == "trojan" || (s.proto == "vless" && !VlessEnc(s))) && !Util.IsPrivateHost(s.addr); }
+        /// <summary>"Allow insecure", which Xray no longer has.</summary>
+        public static bool Blind(Server s) { return s.insecure && s.tls == "tls" && s.pcs == ""; }
+        /// <summary>Shadowsocks without encryption, which only sing-box still speaks.</summary>
+        public static bool NoCipher(Server s) { return s.proto == "ss" && XrayConfig.SsMethod(s.enc) == "none"; }
+        public static bool Unencrypted(Server s) { return NoCipher(s) || (s.tls == "" && (s.proto == "trojan" || s.proto == "socks" || s.proto == "http" || (s.proto == "vless" && !VlessEnc(s)))); }
+        static bool VlessEnc(Server s) { return s.enc != "" && s.enc != "none"; }
 
         public static Plan For(Server s)
         {
@@ -29,13 +44,9 @@ namespace EXray.Core
             if (s.proto == "tuic" || s.proto == "anytls" || s.proto == "hysteria") { p.SingBox = true; return p; }
             if (s.proto == "hysteria2") { p.SingBox = s.pcs == "" && s.core != "xray"; p.Pin = !p.SingBox && s.insecure && s.pcs == ""; return p; }
             if (s.proto == "wireguard") return p;
-            if (s.proto == "ss" && s.plugin != "") { p.SingBox = true; return p; }
+            if (s.proto == "ss" && (s.plugin != "" || NoCipher(s))) { p.SingBox = true; return p; }
 
-            bool sb = SingBoxCan(s);
-            bool blind = s.insecure && s.tls == "tls" && s.pcs == "";
-            bool vlessEnc = s.proto == "vless" && s.enc != "" && s.enc != "none";
-            bool bare = s.tls == "" && (s.proto == "trojan" || (s.proto == "vless" && !vlessEnc)) && !Util.IsPrivateHost(s.addr);
-            p.Plain = s.tls == "" && s.proto != "vmess" && s.proto != "ss" && !vlessEnc;
+            bool sb = SingBoxCan(s), blind = Blind(s), bare = Bare(s);
             if (s.core == "singbox" && sb) { p.SingBox = true; return p; }
             if (sb && (blind || bare) && s.core != "xray") { p.SingBox = true; return p; }
             p.Pin = blind; p.Relay = bare;
@@ -58,8 +69,8 @@ namespace EXray.Core
         // ---------- the configuration used while connected ----------
         public static JObj Build(Server s, Settings set, RunContext c)
         {
-            if (s.proto == "custom") return BuildCustom(s, set, c);
-            Plan plan = Plan.For(s);
+            if (s.proto == "custom") return CustomConfig.Build(s, set, c, Inbounds(set, c), (JObj)Policy()["system"]);
+            Plan plan = Plan.For(s); c.Plain = Plan.Unencrypted(s); if (plan.SingBox) c.Side(s, c.SingBoxPort);
             var inbounds = Inbounds(set, c); var rules = new JArr();
             JObj proxy = plan.SingBox ? SocksTo(c.SingBoxPort, "proxy") : Outbound(s, set, "proxy", plan.Relay ? c.RelayPort : 0, Pin(c, s), c.Tun);
             if (plan.Relay && !plan.SingBox)
@@ -92,7 +103,7 @@ namespace EXray.Core
         {
             return new JObj { { "tag", tag }, { "protocol", "socks" }, { "settings", new JObj { { "servers", JArr.Of(new JObj { { "address", "127.0.0.1" }, { "port", port } }) } } } };
         }
-        static JObj Relay(Server s, int port, string tag)
+        public static JObj Relay(Server s, int port, string tag)
         {
             return new JObj
             {
@@ -283,7 +294,8 @@ namespace EXray.Core
             if (h != "" && !Util.IsIp(h)) { int c = h.IndexOf(':'); return c > 0 ? h.Substring(0, c) : h; }
             return Util.IsIp(s.addr) ? "" : s.addr;
         }
-        static string HostOf(Server s) { return Util.First(s.host, s.tls != "" ? s.sni : "", s.addr); }
+        /// <summary>The name for HTTP requests. An IPv6 address needs brackets there.</summary>
+        public static string HostOf(Server s) { return Util.First(s.host, s.tls != "" ? s.sni : "", s.addr.Contains(":") && s.addr[0] != '[' ? "[" + s.addr + "]" : s.addr); }
 
         static JObj Stream(Server s, Settings set, string pin, bool resolveInside)
         {
@@ -349,22 +361,6 @@ namespace EXray.Core
                 if (m.Count > 0) o["finalmask"] = m;
             }
             if (resolveInside && !Util.IsIp(s.addr)) o["sockopt"] = new JObj { { "domainStrategy", "UseIP" } };
-            return o;
-        }
-
-        // ---------- complete configurations ----------
-        static JObj BuildCustom(Server s, Settings set, RunContext c)
-        {
-            JObj o = Json.ParseObj(s.raw);
-            foreach (string k in new[] { "remarks", "remark", "api", "metrics" }) o.Remove(k);
-            o["log"] = new JObj { { "loglevel", set.logLevel } };
-            // Keep the routing that refers to the original local inbounds working.
-            string tag = "in"; JArr old = o.Arr("inbounds");
-            if (old != null) foreach (JObj i in old.Objects()) if (i.Str("tag") != "" && (i.Str("protocol") == "socks" || i.Str("protocol") == "mixed" || i.Str("protocol") == "http")) { tag = i.Str("tag"); break; }
-            JArr ins = Inbounds(set, c); ((JObj)ins[0])["tag"] = tag; o["inbounds"] = ins;
-            o["stats"] = new JObj();
-            o["metrics"] = new JObj { { "tag", "metrics" }, { "listen", "127.0.0.1:" + c.MetricsPort } };
-            JObj pol = o.Obj("policy") ?? new JObj(); pol["system"] = Policy()["system"]; o["policy"] = pol;
             return o;
         }
 
