@@ -1,15 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 using EXray.Core;
 using EXray.Sys;
 
@@ -18,25 +13,27 @@ namespace EXray.App
     /// <summary>Answers the interface. Requests are {id, m, a}; answers are {id, r} or {id, e}; events are {ev, d}.</summary>
     public sealed class Bridge
     {
-        readonly MainForm form; readonly Store store; readonly Engine engine; readonly Paths paths; readonly Action<string> post; readonly SynchronizationContext ui = SynchronizationContext.Current;
-        readonly System.Windows.Forms.Timer flush = new System.Windows.Forms.Timer { Interval = 250 }, minute = new System.Windows.Forms.Timer { Interval = 60000 };
-        readonly Queue<string> log = new Queue<string>(); readonly List<string> newLog = new List<string>(); readonly List<JObj> newAct = new List<JObj>(); readonly Dictionary<string, JObj> newTests = new Dictionary<string, JObj>(); CancellationTokenSource test; JObj lastTraffic, update; long lastCheck;
+        readonly IHost host; readonly Store store; readonly Engine engine; readonly Paths paths; readonly Action<string> post; readonly SynchronizationContext ui = SynchronizationContext.Current;
+        readonly UiTimer flush = new UiTimer { Interval = 250 }, minute = new UiTimer { Interval = 60000 };
+        readonly Queue<string> log = new Queue<string>(); readonly List<string> newLog = new List<string>(); readonly List<JObj> newAct = new List<JObj>(); readonly Dictionary<string, JObj> newTests = new Dictionary<string, JObj>(); CancellationTokenSource test; JObj lastTraffic, lastTest, update; string shown = ""; long lastCheck;
 
-        public Bridge(MainForm form, Store store, Engine engine, Paths paths, Action<string> post)
+        public Bridge(IHost host, Store store, Engine engine, Paths paths, Action<string> post)
         {
-            this.form = form; this.store = store; this.engine = engine; this.paths = paths; this.post = post;
+            this.host = host; this.store = store; this.engine = engine; this.paths = paths; this.post = post;
             engine.Changed += () => Emit("state", State()); engine.Traffic += t => { lastTraffic = t; Emit("traffic", t); }; engine.Tested += s => Mark(s);
             engine.Log += l => { log.Enqueue(l); if (log.Count > 1500) log.Dequeue(); newLog.Add(l); if (newLog.Count > 1500) newLog.RemoveAt(0); }; engine.Activity += a => { newAct.Add(a); if (newAct.Count > 400) newAct.RemoveAt(0); };
             flush.Tick += (s, e) =>
             {
+                if (host.Platform == "android" && !host.Visible) return; // kept until somebody looks
                 if (newLog.Count > 0) { Emit("log", new JArr(newLog)); newLog.Clear(); } if (newAct.Count > 0) { Emit("activity", new JArr(newAct)); newAct.Clear(); } if (newTests.Count > 0) { Emit("tests", new JArr(newTests.Values)); newTests.Clear(); }
             }; flush.Start(); minute.Tick += (s, e) => Minute();
         }
-        public bool Persian { get { return (store.Set.lang != "" ? store.Set.lang : System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName) == "fa"; } }
+        public bool Persian { get { return (store.Set.lang != "" ? store.Set.lang : host.Language) == "fa"; } }
         public string T(string en, string fa) { return Persian ? fa : en; }
-        void Emit(string ev, object d) { post(Json.Write(new JObj { { "ev", ev }, { "d", d } })); }
+        void Emit(string ev, object d) { if (ev == "testing") lastTest = (JObj)d; else if (ev == "settings" && host.Visible) shown = Json.Write(d); post(Json.Write(new JObj { { "ev", ev }, { "d", d } })); }
         void Toast(string kind, string text) { Emit("toast", new JObj { { "kind", kind }, { "text", text } }); }
-        public void Resync() { Emit("state", State()); if (lastTraffic != null && engine.On) Emit("traffic", lastTraffic); }
+        /// <summary>After the interface was asleep. A phone throws its events away meanwhile, so there everything is sent again.</summary>
+        public void Resync(bool all = false) { if (all) { JObj s = Json.ToObj(store.Set); if (Json.Write(s) != shown) Emit("settings", s); Lists(); Emit("testing", lastTest ?? new JObj { { "on", false } }); Emit("updating", new JArr(updating)); } Emit("state", State()); if (lastTraffic != null && engine.On) Emit("traffic", lastTraffic); }
         JObj State() { return Json.ToObj(engine.Now); }
         JArr Servers() { return new JArr(store.Servers.Select(s => { JObj o = Json.ToObj(s); if (s.raw.Length > 0) o["raw"] = "1"; return o; })); }
         JArr Subs() { return new JArr(store.Subs.Select(Json.ToObj)); }
@@ -63,13 +60,13 @@ namespace EXray.App
             switch (m)
             {
                 case "init":
-                    form.UiOpen(); // the answer to this request is the first thing the page may receive
-                    var o = new JObj { { "version", Program.Version }, { "persian", Persian }, { "settings", Json.ToObj(store.Set) }, { "servers", Servers() }, { "subs", Subs() }, { "state", State() }, { "traffic", lastTraffic }, { "log", new JArr(log) }, { "window", form.WindowState2() }, { "dataDir", paths.Data }, { "lanIp", Net.LanAddress() }, { "recovered", store.Recovered }, { "update", update } };
-                    ui.Post(_ => form.UiReady(), null); return o;
-                case "win": form.Win(a.Str("op")); return null;
-                case "open": Program.Open(a.Str("url")); return null;
-                case "copy": SetClip(a.Str("text")); return null;
-                case "clip": return Clip();
+                    host.UiOpen(); // the answer to this request is the first thing the page may receive
+                    var o = new JObj { { "version", Program.Version }, { "persian", Persian }, { "settings", Json.ToObj(store.Set) }, { "servers", Servers() }, { "subs", Subs() }, { "state", State() }, { "traffic", lastTraffic }, { "log", new JArr(log) }, { "window", host.WindowState2() }, { "platform", host.Platform }, { "dataDir", paths.Data }, { "lanIp", host.LanAddress() }, { "recovered", store.Recovered }, { "update", update } };
+                    shown = Json.Write(o["settings"]); ui.Post(_ => host.UiReady(), null); return o;
+                case "win": host.Win(a.Str("op")); return null;
+                case "open": host.Open(a.Str("url")); return null;
+                case "copy": host.SetClip(a.Str("text")); return null;
+                case "clip": return host.Clip();
                 case "connect": { string id = Util.First(a.Str("id"), store.Set.selected); if (store.Find(id) == null && store.Servers.Count > 0) id = store.Servers[0].id; await engine.Connect(id); return null; }
                 case "disconnect": await engine.Disconnect(); return null;
                 case "check": await engine.Check(); return null;
@@ -78,10 +75,10 @@ namespace EXray.App
                 case "stopTest": if (test != null) test.Cancel(); return null;
                 case "settings": return await SaveSettings(a);
 
-                case "paste": { string t = Clip(); if (t.Trim() == "") throw new FormatException(T("The clipboard is empty", "کلیپ‌بورد خالی است")); return Import(t); }
+                case "paste": { string t = host.Clip(); if (t.Trim() == "") throw new FormatException(T("The clipboard is empty", "کلیپ‌بورد خالی است")); return Import(t); }
                 case "import": return Import(a.Str("text"));
-                case "importFile": { var d = new OpenFileDialog { Title = T("Import servers", "وارد کردن سرورها"), Filter = "Servers|*.txt;*.json;*.yaml;*.yml;*.conf|All files|*.*", Multiselect = true }; if (d.ShowDialog(form) != DialogResult.OK) return null; return Import(string.Join("\n", d.FileNames.Select(f => new FileInfo(f).Length > 20000000 ? "" : File.ReadAllText(f))), d.FileNames); }
-                case "scan": return await Scan();
+                case "importFile": { List<PickedFile> f = await host.Pick(T("Import servers", "وارد کردن سرورها"), true); return f == null || f.Count == 0 ? null : Import(string.Join("\n", f.Select(x => x.Text)), f.Count == 1 ? f[0].Name : ""); }
+                case "scan": { string t = await host.Scan(); return t == null ? null : Import(t); }
                 case "saveServer": return SaveServer(a.Obj("server"));
                 case "server": { Server s = Need(a); JObj j = Json.ToObj(s); if (s.proto == "custom") j["raw"] = Json.Write(Json.Parse(s.raw), true); return j; }
                 case "deleteServers": { var ids = new HashSet<string>(Ids(a)); if (engine.On && ids.Contains(engine.Now.server)) await engine.Disconnect(); store.Servers.RemoveAll(x => ids.Contains(x.id)); store.ServersChanged(); Lists(); return null; }
@@ -89,7 +86,7 @@ namespace EXray.App
                 case "fav": { Server s = Need(a); s.fav = a.Bool("on"); store.ServersChanged(); return null; }
                 case "select": { Server s = Need(a); store.Set.selected = s.id; store.SettingsChanged(); return null; }
                 case "cleanDead": { int n = store.Servers.RemoveAll(x => x.ping < 0 && x.sub == a.Str("sub") && !(engine.On && x.id == engine.Now.server)); store.ServersChanged(); Lists(); return n; }
-                case "export": { var l = store.Servers.Where(x => Ids(a).Contains(x.id)).Select(x => x.proto == "custom" ? x.raw : ShareLinks.Export(x)).Where(x => x != null).ToList(); if (l.Count == 0) throw new FormatException(T("Nothing to copy", "چیزی برای کپی نیست")); SetClip(string.Join("\r\n", l)); return l.Count; }
+                case "export": { var l = store.Servers.Where(x => Ids(a).Contains(x.id)).Select(x => x.proto == "custom" ? x.raw : ShareLinks.Export(x)).Where(x => x != null).ToList(); if (l.Count == 0) throw new FormatException(T("Nothing to copy", "چیزی برای کپی نیست")); host.SetClip(string.Join(host.Platform == "windows" ? "\r\n" : "\n", l)); return l.Count; }
                 case "qr": { string t = a.Str("text"); if (t == "") { Server s = Need(a); t = ShareLinks.Export(s); if (t == null) throw new FormatException(T("A full JSON configuration has no share link", "کانفیگ کامل JSON لینک اشتراک ندارد")); } bool[,] b = Qr.Encode(t); int n = b.GetLength(0); var rows = new JArr(); for (int y = 0; y < n; y++) { var c = new char[n]; for (int x = 0; x < n; x++) c[x] = b[y, x] ? '1' : '0'; rows.Add(new string(c)); } return new JObj { { "text", t }, { "rows", rows } }; }
                 case "config": { Server s = Need(a); var c = new RunContext { MixedPort = store.Set.port, MetricsPort = 20001, SingBoxPort = 20002, RelayPort = 20003 }; string t = Json.Write(XrayConfig.Build(s, store.Set, c), true); return c.SideServers.Count > 0 ? "// Xray\n" + t + "\n\n// sing-box\n" + Json.Write(SingBoxConfig.Build(c.SideServers, c.SidePorts, store.Set, c, "warning"), true) : t; }
 
@@ -98,26 +95,23 @@ namespace EXray.App
                 case "updateSubs": { List<string> ids = Ids(a); return await UpdateSubs(store.Subs.Where(x => ids.Count == 0 ? x.enabled : ids.Contains(x.id)).ToList()); }
 
                 case "clearLog": log.Clear(); newLog.Clear(); return null;
-                case "dataFolder": Process.Start(new ProcessStartInfo(paths.Data) { UseShellExecute = true }); return null;
-                case "backup": { var d = new SaveFileDialog { Title = T("Save a backup", "ذخیره‌ی پشتیبان"), Filter = "EXray backup|*.json", FileName = "EXray-backup-" + DateTime.Now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + ".json" }; if (d.ShowDialog(form) != DialogResult.OK) return false; JObj b = store.Data(); b["settings"] = Json.ToObj(store.Set); File.WriteAllText(d.FileName, Json.Write(b, true)); return true; }
-                case "restore": { var d = new OpenFileDialog { Title = T("Restore a backup", "بازگردانی پشتیبان"), Filter = "EXray backup|*.json" }; if (d.ShowDialog(form) != DialogResult.OK) return false; JObj b; try { b = Json.ParseObj(File.ReadAllText(d.FileName)); } catch (JsonException) { throw new FormatException("This file is not an EXray backup"); } await engine.Disconnect(); store.RestoreBackup(b); Program.Autostart(store.Set.autostart); form.ThemeChanged(); Emit("settings", Json.ToObj(store.Set)); Lists(); return true; }
+                case "dataFolder": host.OpenFolder(paths.Data); return null;
+                case "backup": { JObj b = store.Data(); b["settings"] = Json.ToObj(store.Set); return await host.Save(T("Save a backup", "ذخیره‌ی پشتیبان"), "EXray-backup-" + DateTime.Now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + ".json", Json.Write(b, true)); }
+                case "restore": { List<PickedFile> f = await host.Pick(T("Restore a backup", "بازگردانی پشتیبان"), false); if (f == null || f.Count == 0) return false; JObj b; try { b = Json.ParseObj(f[0].Text); } catch (JsonException) { throw new FormatException("This file is not an EXray backup"); } await engine.Disconnect(); store.RestoreBackup(b); host.Autostart(store.Set.autostart); host.ThemeChanged(); Emit("settings", Json.ToObj(store.Set)); Lists(); return true; }
                 case "resetTotals": store.Set.totalUp = store.Set.totalDown = 0; store.SettingsChanged(); return null;
-                case "terminal": { int p = engine.Now.port > 0 ? engine.Now.port : store.Set.port; string u = "http://127.0.0.1:" + p; SetClip(a.Str("shell") == "cmd" ? "set HTTP_PROXY=" + u + "& set HTTPS_PROXY=" + u : a.Str("shell") == "bash" ? "export HTTP_PROXY=" + u + " HTTPS_PROXY=" + u : "$env:HTTP_PROXY='" + u + "'; $env:HTTPS_PROXY='" + u + "'"); return null; }
+                case "terminal": { int p = engine.Now.port > 0 ? engine.Now.port : store.Set.port; string u = "http://127.0.0.1:" + p; host.SetClip(a.Str("shell") == "cmd" ? "set HTTP_PROXY=" + u + "& set HTTPS_PROXY=" + u : a.Str("shell") == "bash" ? "export HTTP_PROXY=" + u + " HTTPS_PROXY=" + u : "$env:HTTP_PROXY='" + u + "'; $env:HTTPS_PROXY='" + u + "'"); return null; }
                 case "geo": await Updater.UpdateGeo(paths.Data, Port, p => ui.Post(_ => Emit("progress", new JObj { { "what", "geo" }, { "p", p } }), null)); paths.Assets = Path.Combine(paths.Data, "geo"); if (engine.On) await engine.Reconnect(); return null;
-                case "checkUpdate": update = await Updater.Check(Port); lastCheck = Util.Now(); return update;
-                case "installUpdate": { if (update == null) return null; string f = await Updater.Download(update, Path.Combine(paths.Data, "update"), Port, p => ui.Post(_ => Emit("progress", new JObj { { "what", "app" }, { "p", p } }), null)); Updater.Install(f); form.Quit(); return null; }
-                default: throw new FormatException("Unknown request " + m);
+                case "checkUpdate": update = await Updater.Check(Port, host.IsUpdate); lastCheck = Util.Now(); return update;
+                case "installUpdate": { if (update == null) return null; string f = await Updater.Download(update, Path.Combine(paths.Data, "update"), Port, p => ui.Post(_ => Emit("progress", new JObj { { "what", "app" }, { "p", p } }), null)); host.Install(f); return null; }
+                default: return await host.More(m, a);
             }
         }
         Server Need(JObj a) { Server s = store.Find(a.Str("id")); if (s == null) throw new FormatException(T("This server no longer exists", "این سرور دیگر وجود ندارد")); return s; }
 
-        // ---------- clipboard and import ----------
-        static string Clip() { for (int i = 0; i < 4; i++) try { return Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch (ExternalException) { Thread.Sleep(40); } return ""; }
-        static void SetClip(string t) { if (t != "") Clipboard.SetDataObject(t, true, 5, 60); }
-
-        JObj Import(string text, string[] files = null)
+        // ---------- import ----------
+        JObj Import(string text, string file = "")
         {
-            ImportResult r = Importer.Parse(text, true); if (files != null && files.Length == 1) foreach (Server s in r.Servers.Where(x => x.proto == "wireguard" && x.name.StartsWith("WireGuard "))) s.name = Path.GetFileNameWithoutExtension(files[0]);
+            ImportResult r = Importer.Parse(text, true); if (file != "") foreach (Server s in r.Servers.Where(x => x.proto == "wireguard" && x.name.StartsWith("WireGuard "))) s.name = file;
             int dup, n = store.Add(r.Servers, out dup); var subs = new List<Subscription>();
             foreach (string u in r.Urls.Distinct()) { if (store.Subs.Any(x => x.url == u)) { dup++; subs.Add(store.Subs.First(x => x.url == u)); continue; } string name = ""; Uri uri; string url = u; int h = u.IndexOf('#'); if (h > 0) { name = ShareLinks.Dec(u.Substring(h + 1)); url = u.Substring(0, h); } if (!Uri.TryCreate(url, UriKind.Absolute, out uri)) { r.Fail("Invalid address"); continue; } var s = new Subscription { id = Util.NewId(), url = url, name = name }; store.Subs.Add(s); subs.Add(s); }
             if (n == 0 && dup == 0 && subs.Count == 0) throw new FormatException(r.FirstError != "" ? r.FirstError : "No servers were found in this text");
@@ -128,26 +122,6 @@ namespace EXray.App
         {
             foreach (string p in new[] { "exray://install-sub?url=", "exray://import?url=", "exray://import/", "exray://" }) if (l.StartsWith(p, StringComparison.OrdinalIgnoreCase)) { l = ShareLinks.Dec(l.Substring(p.Length)); break; }
             Emit("link", l); // the interface asks before adding anything a web page sent
-        }
-
-        async Task<object> Scan()
-        {
-            bool hide = form.WindowState != FormWindowState.Minimized; double o = form.Opacity; if (hide) { form.Hide(); await Task.Delay(350); } string found = null;
-            try
-            {
-                foreach (Screen sc in Screen.AllScreens)
-                {
-                    Rectangle b = sc.Bounds; byte[] g = new byte[b.Width * b.Height];
-                    using (var bmp = new Bitmap(b.Width, b.Height, PixelFormat.Format32bppRgb))
-                    {
-                        using (Graphics gr = Graphics.FromImage(bmp)) gr.CopyFromScreen(b.Location, Point.Empty, b.Size); BitmapData d = bmp.LockBits(new Rectangle(Point.Empty, b.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb); var row = new byte[d.Stride];
-                        for (int y = 0; y < b.Height; y++) { Marshal.Copy(d.Scan0 + y * d.Stride, row, 0, row.Length); for (int x = 0; x < b.Width; x++) g[y * b.Width + x] = (byte)((row[x * 4] * 29 + row[x * 4 + 1] * 150 + row[x * 4 + 2] * 77) >> 8); } bmp.UnlockBits(d);
-                    }
-                    found = await Task.Run(() => Qr.Decode(g, b.Width, b.Height)); if (found != null) break;
-                }
-            }
-            finally { if (hide) form.ShowWindow(); }
-            if (found == null) throw new FormatException(T("No QR code was found on the screen", "کد QR روی صفحه پیدا نشد")); return Import(found);
         }
 
         object SaveServer(JObj o)
@@ -193,7 +167,7 @@ namespace EXray.App
         void Mark(Server s) { newTests[s.id] = new JObj { { "id", s.id }, { "ping", s.ping }, { "speed", s.speed } }; }
         async Task Test(List<string> ids, string kind)
         {
-            if (test != null) test.Cancel(); var mine = test = new CancellationTokenSource(); CancellationToken ct = mine.Token; var want = new HashSet<string>(ids); List<Server> list = store.Servers.Where(x => want.Contains(x.id)).ToList(); bool tun = engine.TunActive; Emit("testing", new JObj { { "on", true }, { "kind", kind }, { "ids", new JArr(list.Select(x => x.id)) } });
+            if (test != null) test.Cancel(); var mine = test = new CancellationTokenSource(); CancellationToken ct = mine.Token; var want = new HashSet<string>(ids); List<Server> list = store.Servers.Where(x => want.Contains(x.id)).ToList(); bool tun = engine.Inside; Emit("testing", new JObj { { "on", true }, { "kind", kind }, { "ids", new JArr(list.Select(x => x.id)) } });
             try
             {
                 var t = new Tester(paths);
@@ -212,7 +186,7 @@ namespace EXray.App
         }
 
         // ---------- settings ----------
-        static readonly string[] Live = { "port", "lan", "lanUser", "lanPass", "mode", "routing", "country", "blockAds", "blockQuic", "bypassLan", "domainStrategy", "rules", "remoteDns", "directDns", "ipv6", "fragment", "fragPackets", "fragLength", "fragDelay", "mux", "muxConcurrency", "fingerprint", "tunStack", "tunMtu", "logLevel" };
+        static readonly string[] Live = { "port", "lan", "lanUser", "lanPass", "mode", "routing", "country", "blockAds", "blockQuic", "bypassLan", "domainStrategy", "rules", "remoteDns", "directDns", "ipv6", "fragment", "fragPackets", "fragLength", "fragDelay", "mux", "muxConcurrency", "fingerprint", "tunStack", "tunMtu", "logLevel", "appMode", "apps" };
         async Task<object> SaveSettings(JObj a)
         {
             JObj before = Json.ToObj(store.Set); Settings n = Json.To<Settings>(before); foreach (string k in new[] { "totalUp", "totalDown", "selected", "winW", "winH", "winX", "winY", "winMax" }) a.Remove(k); Json.Fill(n, a); foreach (Rule r in n.rules) if (r.id == "") r.id = Util.NewId();
@@ -220,7 +194,7 @@ namespace EXray.App
             Uri u; if (!Uri.TryCreate(n.testUrl, UriKind.Absolute, out u) || !u.Scheme.StartsWith("http")) n.testUrl = new Settings().testUrl; if (!Uri.TryCreate(n.speedUrl, UriKind.Absolute, out u) || !u.Scheme.StartsWith("http")) n.speedUrl = new Settings().speedUrl;
             System.Text.RegularExpressions.Regex range = new System.Text.RegularExpressions.Regex(@"^\d+(-\d+)?$"); if (!range.IsMatch(n.fragLength) || n.fragLength.StartsWith("0")) n.fragLength = new Settings().fragLength; if (!range.IsMatch(n.fragDelay)) n.fragDelay = new Settings().fragDelay; if (n.fragPackets != "tlshello" && !System.Text.RegularExpressions.Regex.IsMatch(n.fragPackets, @"^[1-9]\d*-\d+$")) n.fragPackets = "tlshello";
             n.muxConcurrency = Math.Max(1, Math.Min(1024, n.muxConcurrency)); n.subHours = Math.Max(0, Math.Min(720, n.subHours)); store.Set = n; store.SettingsChanged(); JObj after = Json.ToObj(n);
-            if (before.Bool("autostart") != n.autostart) Program.Autostart(n.autostart); if (before.Str("theme") != n.theme) form.ThemeChanged(); Emit("settings", after);
+            if (before.Bool("autostart") != n.autostart) host.Autostart(n.autostart); if (before.Str("theme") != n.theme) host.ThemeChanged(); Emit("settings", after);
             if (engine.Now.state != "off" && Live.Any(k => Json.Write(before[k]) != Json.Write(after[k]))) await engine.Reconnect(); return after;
         }
         public void SetMode(string mode) { Guard(SaveSettings(new JObj { { "mode", mode } })); }
@@ -235,7 +209,7 @@ namespace EXray.App
         }
         async Task AutoCheck()
         {
-            try { JObj u = await Updater.Check(Port); if (u == null) return; bool fresh = update == null; update = u; Emit("update", u); if (fresh && !form.Visible) form.Notify(T("EXray " + u.Str("version") + " is available", "نسخه‌ی " + u.Str("version") + " آماده است"), T("Open EXray to install it.", "برای نصب، EXray را باز کنید.")); }
+            try { JObj u = await Updater.Check(Port, host.IsUpdate); if (u == null) return; bool fresh = update == null; update = u; Emit("update", u); if (fresh && !host.Visible) host.Notify(T("EXray " + u.Str("version") + " is available", "نسخه‌ی " + u.Str("version") + " آماده است"), T("Open EXray to install it.", "برای نصب، EXray را باز کنید.")); }
             catch (HttpRequestException) { } catch (TaskCanceledException) { } catch (JsonException) { }
         }
     }

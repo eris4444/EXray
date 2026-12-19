@@ -84,6 +84,8 @@ namespace EXray.Core
         public int tunMtu = 1500;
         public string testUrl = "https://www.gstatic.com/generate_204";
         public string speedUrl = "https://speed.cloudflare.com/__down?bytes=50000000";
+        public string appMode = "";         // Android: "" every app | only | except
+        public List<string> apps = new List<string>(); // package names for appMode
         public bool autostart, startHidden, autoConnect, closeToTray = true, autoSwitch;
         public int subHours = 12;
         public bool checkUpdates = true;

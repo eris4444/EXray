@@ -10,6 +10,7 @@ namespace EXray.Core
     {
         public int MixedPort, MetricsPort, SingBoxPort, RelayPort;
         public bool Tun;
+        public bool AnswerDns;                                          // answer the DNS questions of the device itself (Android)
         public string SystemDns = "";                                   // DNS server of the physical network
         public Dictionary<string, string> Pins = new Dictionary<string, string>(); // server id -> certificate SHA-256 read from the server
         public List<int> Spare = new List<int>();                       // free ports for complete configurations
@@ -78,13 +79,14 @@ namespace EXray.Core
                 inbounds.Add(Relay(s, c.RelayPort, "relay"));
                 rules.Add(new JObj { { "type", "field" }, { "inboundTag", JArr.Of("relay") }, { "outboundTag", "direct" } });
             }
+            var outs = JArr.Of(proxy, Direct(), Block()); if (c.AnswerDns) { rules.Add(DnsRule("in")); outs.Add(DnsOut()); }
             rules.AddRange(Rules(set));
             return new JObj
             {
                 { "log", new JObj { { "loglevel", set.logLevel } } },
                 { "dns", Dns(s, set, c) },
                 { "inbounds", inbounds },
-                { "outbounds", JArr.Of(proxy, Direct(), Block()) },
+                { "outbounds", outs },
                 { "routing", new JObj { { "domainStrategy", Strategy(set) }, { "rules", rules } } },
                 { "stats", new JObj() },
                 { "metrics", new JObj { { "tag", "metrics" }, { "listen", "127.0.0.1:" + c.MetricsPort } } },
@@ -99,6 +101,10 @@ namespace EXray.Core
         }
         static JObj Direct() { return new JObj { { "tag", "direct" }, { "protocol", "freedom" }, { "settings", new JObj() } }; }
         static JObj Block() { return new JObj { { "tag", "block" }, { "protocol", "blackhole" }, { "settings", new JObj() } }; }
+        /// <summary>A phone sends its DNS questions to an address that does not exist. They are answered by the "dns" section.</summary>
+        public const string DnsTag = "exray-dns";
+        public static JObj DnsOut() { return new JObj { { "tag", DnsTag }, { "protocol", "dns" }, { "settings", new JObj() } }; }
+        public static JObj DnsRule(string inbound) { return new JObj { { "type", "field" }, { "inboundTag", JArr.Of(inbound) }, { "port", "53" }, { "outboundTag", DnsTag } }; }
         static JObj SocksTo(int port, string tag)
         {
             return new JObj { { "tag", tag }, { "protocol", "socks" }, { "settings", new JObj { { "servers", JArr.Of(new JObj { { "address", "127.0.0.1" }, { "port", port } }) } } } };

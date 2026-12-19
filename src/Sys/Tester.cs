@@ -18,12 +18,20 @@ namespace EXray.Sys
     public sealed class Paths
     {
         public string App, Core, Data, Run, Xray, SingBox, Assets;
+        /// <summary>Android: the cores are in the folder of native libraries and the lists are unpacked from the package.</summary>
+        public Paths(string xray, string singBox, string lists, string data)
+        {
+            App = Core = lists; Data = data; Run = Path.Combine(data, "run"); Xray = xray; SingBox = singBox; Directory.CreateDirectory(Run); Pick();
+        }
         public Paths(string app, string data)
         {
             App = app; Data = data; Core = Path.Combine(app, "core"); Run = Path.Combine(data, "run"); Xray = Path.Combine(Core, "xray.exe"); SingBox = Path.Combine(Core, "sing-box.exe");
-            Directory.CreateDirectory(Run);
+            Directory.CreateDirectory(Run); Pick();
+        }
+        void Pick()
+        {
             // Updated geo files live in the data folder, because the program folder may be read-only.
-            string geo = Path.Combine(data, "geo"); Assets = File.Exists(Path.Combine(geo, "geoip.dat")) && File.Exists(Path.Combine(geo, "geosite.dat")) ? geo : Core;
+            string geo = Path.Combine(Data, "geo"); Assets = File.Exists(Path.Combine(geo, "geoip.dat")) && File.Exists(Path.Combine(geo, "geosite.dat")) ? geo : Core;
         }
     }
 

@@ -14,7 +14,7 @@ using Microsoft.Win32;
 namespace EXray.App
 {
     /// <summary>The window: a frameless Win32 form that hosts the interface in WebView2, plus the tray icon.</summary>
-    public sealed class MainForm : Form
+    public sealed partial class MainForm : Form
     {
         readonly string data, startLink; readonly bool hidden; readonly Store store; readonly Engine engine; readonly Bridge bridge; readonly Paths paths;
         readonly NotifyIcon tray = new NotifyIcon(); readonly ContextMenuStrip menu = new ContextMenuStrip(); readonly Icon iconOn, iconOff, iconBusy;
@@ -23,7 +23,7 @@ namespace EXray.App
         public MainForm(string data, bool hidden, string link, string lang)
         {
             this.data = data; this.hidden = hidden; startLink = link; AutoScaleMode = AutoScaleMode.None;
-            store = new Store(data); if ((lang == "fa" || lang == "en") && store.Set.lang == "") { store.Set.lang = lang; store.SettingsChanged(); } paths = new Paths(Program.AppDir, data); engine = new Engine(store, paths, Program.Exe); engine.Recover();
+            store = new Store(data); if ((lang == "fa" || lang == "en") && store.Set.lang == "") { store.Set.lang = lang; store.SettingsChanged(); } paths = new Paths(Program.AppDir, data); var net = new WindowsLink(paths, Program.Exe); net.Recover(); engine = new Engine(store, paths, net);
             Text = "EXray"; BackColor = Back(); StartPosition = FormStartPosition.Manual; FormBorderStyle = FormBorderStyle.Sizable; string art = Path.Combine(Program.AppDir, "web", "img");
             iconOn = LoadIcon(Path.Combine(art, "tray-on.ico")); iconOff = LoadIcon(Path.Combine(art, "tray-off.ico")); iconBusy = LoadIcon(Path.Combine(art, "tray-busy.ico")); Icon = Icon.ExtractAssociatedIcon(Program.Exe);
             bridge = new Bridge(this, store, engine, paths, Post); Place();
