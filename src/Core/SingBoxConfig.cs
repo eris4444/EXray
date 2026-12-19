@@ -176,8 +176,8 @@ namespace EXray.Core
         }
 
         /// <summary>
-        /// Refuses QUIC before anything is read from the connection. Only there does sing-box answer "port unreachable", which makes
-        /// browsers go on with TCP at once; later it would just fall silent. The local network and programs sent past the server keep it.
+        /// Refuses QUIC before anything is read from the connection. Only there does sing-box answer "port unreachable", which lets
+        /// programs give up on QUIC at once (if the Windows firewall passes the answer on); later it would just fall silent. The local network and programs sent past the server keep it.
         /// </summary>
         static JObj NoQuic(Settings set)
         {
