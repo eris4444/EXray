@@ -35,7 +35,9 @@ async function attach(tries = 0) {
 }
 const shot = f => fs.writeFileSync(path.join(shots, f + '.png'), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));
 const screen = () => { sh('uiautomator dump /sdcard/ui.xml'); return sh('cat /sdcard/ui.xml'); };
-async function tap(re) { const m = await until(() => { for (const n of screen().match(/<node [^>]*>/g) || []) if (re.test(n)) return /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(n); }, 15000); if (!m) return false; sh(`input tap ${(+m[1] + +m[3]) >> 1} ${(+m[2] + +m[4]) >> 1}`); return true; }
+const spot = (xml, re) => { for (const n of xml.match(/<node [^>]*>/g) || []) if (re.test(n)) return /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(n); }, press = m => sh(`input tap ${(+m[1] + +m[3]) >> 1} ${(+m[2] + +m[4]) >> 1}`);
+/** Taps what `re` finds. When the launcher of a slow emulator "isn't responding", its message lies on top and is answered with Wait; one about EXray itself is left there, so the test fails. */
+async function tap(re) { const m = await until(() => { const x = screen(), hung = !/EXray isn/.test(x) && spot(x, /aerr_wait/); if (hung) press(hung); return !hung && spot(x, re); }, 30000); if (!m) return false; press(m); return true; }
 const open = () => sh(`am start -n ${APP}/${APP}.MainActivity`), id = n => p.ev(`S.servers.find(s=>s.name.includes('${n}'))?.id`);
 const connect = async n => { await p.ev(`call('connect',{id:${JSON.stringify(await id(n))}}).catch(e=>e.message)`); await p.until(`S.state.state==='on'&&S.state.ping>0||S.state.error`, 45000); return p.ev('S.state'); };
 // a program of its own, outside the app: whatever it opens has to come out of the tunnel
@@ -83,7 +85,7 @@ async function main() {
 }
 /** Android 7 to 9 come with a WebView that is too old for the page. The service is what has to work there: it loads the tunnel library and starts the cores. */
 async function old() {
-  console.log('Android', sh('getprop ro.build.version.release')); execFileSync('adb', ['root']); adb('wait-for-device'); await sleep(2000); ok('internet before the test', await until(() => web() === '204', 60000, 2000), web()); adb('install', '-r', apk);
+  console.log('Android', sh('getprop ro.build.version.release')); ok('root on the emulator', await until(() => { adb('wait-for-device'); adb('root'); adb('wait-for-device'); return sh('id -u') === '0'; }, 60000, 1000), sh('id')); ok('internet before the test', await until(() => web() === '204', 60000, 2000), web()); adb('install', '-r', apk);
   open(); ok('says that the WebView is too old', await until(() => screen().includes('System WebView'), 30000, 1000), screen().slice(0, 1500)); shot('01-old-webview'); sh(`am force-stop ${APP}`);
   const f = `/data/data/${APP}/files`, one = (id, port) => ({ id, name: id, proto: 'vless', addr: '10.0.2.2', port, uuid: U, net: 'ws', path: '/ws' }); fs.writeFileSync(path.join(tmp, 'servers.json'), JSON.stringify({ version: 1, subs: [], servers: [one('old1', 31001)] }));
   adb('push', path.join(tmp, 'servers.json'), '/data/local/tmp/servers.json'); sh(`cat /data/local/tmp/servers.json > ${f}/servers.json; chown $(stat -c %u:%g ${f}) ${f}/servers.json; restorecon ${f}/servers.json; appops set ${APP} ACTIVATE_VPN allow`);

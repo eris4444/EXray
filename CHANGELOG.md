@@ -1,3 +1,8 @@
+## EXray 1.2.1
+
+- Windows: the server list on the home page can be made wider or narrower. Drag its edge. From 400 pixels it shows full names and the type of every server, from 560 their addresses too. The width is remembered; double-click the edge for the usual one
+- Pointing at a server in that list shows its full name, type and address
+
 ## EXray 1.2.0
 
 **EXray for Android.** The same engine, protocols, subscriptions and interface as on Windows, with a layout of its own for the phone.
