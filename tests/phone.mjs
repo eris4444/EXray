@@ -85,7 +85,7 @@ async function main() {
 }
 /** Android 7 to 9 come with a WebView that is too old for the page. The service is what has to work there: it loads the tunnel library and starts the cores. */
 async function old() {
-  console.log('Android', sh('getprop ro.build.version.release')); execFileSync('adb', ['root']); adb('wait-for-device'); await sleep(2000); ok('internet before the test', await until(() => web() === '204', 60000, 2000), web()); adb('install', '-r', apk);
+  console.log('Android', sh('getprop ro.build.version.release')); ok('root on the emulator', await until(() => { adb('wait-for-device'); adb('root'); adb('wait-for-device'); return sh('id -u') === '0'; }, 60000, 1000), sh('id')); ok('internet before the test', await until(() => web() === '204', 60000, 2000), web()); adb('install', '-r', apk);
   open(); ok('says that the WebView is too old', await until(() => screen().includes('System WebView'), 30000, 1000), screen().slice(0, 1500)); shot('01-old-webview'); sh(`am force-stop ${APP}`);
   const f = `/data/data/${APP}/files`, one = (id, port) => ({ id, name: id, proto: 'vless', addr: '10.0.2.2', port, uuid: U, net: 'ws', path: '/ws' }); fs.writeFileSync(path.join(tmp, 'servers.json'), JSON.stringify({ version: 1, subs: [], servers: [one('old1', 31001)] }));
   adb('push', path.join(tmp, 'servers.json'), '/data/local/tmp/servers.json'); sh(`cat /data/local/tmp/servers.json > ${f}/servers.json; chown $(stat -c %u:%g ${f}) ${f}/servers.json; restorecon ${f}/servers.json; appops set ${APP} ACTIVATE_VPN allow`);
