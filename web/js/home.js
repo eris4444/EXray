@@ -17,7 +17,7 @@ export const seg = (label, items, cur, pick) => {
   const e = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label }, items.map(([v, t]) => h('button', { role: 'radio', 'data-v': v, 'aria-checked': String(v === cur), onclick: () => { if (e.value === v) return; e.set(v); pick(v); } }, t)));
   e.value = cur; e.set = v => { e.value = v; for (const b of e.children) b.setAttribute('aria-checked', String(b.dataset.v === String(v))); }; return e;
 };
-const routes = () => ({ global: T('Everything through the server', 'همه‌چیز از سرور'), country: T('Direct inside ', 'مستقیم برای ') + country(S.settings.country.toUpperCase()), custom: T('My rules', 'قانون‌های من') });
+const routes = () => ({ global: S.phone ? T('Everything', 'همه‌چیز از سرور') : T('Everything through the server', 'همه‌چیز از سرور'), country: T('Direct inside ', 'مستقیم برای ') + country(S.settings.country.toUpperCase()), custom: T('My rules', 'قانون‌های من') });
 
 export function home() {
   const st = h('h1', { 'aria-live': 'polite' }), sub = h('p'), time = h('p', { class: 'num' }), dn = h('b'), du = h('span'), un = h('b'), uu = h('span');
