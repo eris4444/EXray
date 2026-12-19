@@ -181,6 +181,9 @@ namespace EXray.Core
         static IEnumerable<object> UserRule(Rule u)
         {
             if (!u.enabled) yield break;
+#if ANDROID
+            if (Util.Split(u.process).Count > 0) yield break; // from a Windows backup: without its programs the rule would catch everything
+#endif
             string target = u.outbound == "direct" || u.outbound == "block" ? u.outbound : "proxy";
             List<string> d = Util.Split(u.domains), ip = Util.Split(u.ips), pr = Util.Split(u.process);
             string ports = string.Join(",", Util.Split(u.ports));
