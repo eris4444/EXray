@@ -178,7 +178,7 @@ namespace EXray.Droid
         /// <summary>The interface needs a WebView from 2023 or newer. It is updated like any other app.</summary>
         bool Modern()
         {
-            if (Build.VERSION.SdkInt < BuildVersionCodes.O) return true; var p = WebView.CurrentWebViewPackage; int v; if (p != null && (!int.TryParse((p.VersionName ?? "").Split('.')[0], out v) || v >= 105 || v < 50)) return true;
+            int v; var m = System.Text.RegularExpressions.Regex.Match(WebSettings.GetDefaultUserAgent(this) ?? "", @"Chrome/(\d+)"); if (!m.Success || !int.TryParse(m.Groups[1].Value, out v) || v >= 105) return true;
             new AlertDialog.Builder(this).SetTitle("EXray").SetMessage(Hub.Bridge.T("EXray needs a newer Android System WebView. Update it in the app store and open EXray again.", "EXray به نسخه‌ی تازه‌تری از Android System WebView نیاز دارد. آن را در فروشگاه برنامه به‌روز کنید و دوباره EXray را باز کنید.")).SetPositiveButton(Hub.Bridge.T("Open the store", "باز کردن فروشگاه"), (s, e) => { try { StartActivity(new Intent(Intent.ActionView, Android.Net.Uri.Parse("market://details?id=" + (p == null ? "com.google.android.webview" : p.PackageName)))); } catch (ActivityNotFoundException) { } Finish(); }).SetOnCancelListener(null).SetCancelable(false).Show(); return false;
         }
         void Load()
