@@ -1,3 +1,18 @@
+## EXray 1.2.0
+
+**EXray for Android.** The same engine, protocols, subscriptions and interface as on Windows, with a layout of its own for the phone.
+
+- VPN for all apps, only the ones you choose, or all but those; or just a local port
+- Quick settings tile, always-on VPN, connecting when the phone starts, speed in the notification
+- Servers without TLS work, also in complete JSON configurations
+- QR codes from the camera or a picture, links opened from the browser, files and the clipboard
+- Data and time left of every subscription, real delay and speed tests, automatic change of server
+- English and Persian, dark and light, phones and tablets
+- Updates itself from GitHub; Android checks the signature
+- Packages for 64-bit ARM (nearly every phone), 32-bit ARM and x86-64. Android 7 or newer
+
+Windows: no changes besides shared fixes.
+
 ## EXray 1.1.1
 
 - Fixed: sites did not open in the browser with servers without TLS. Browsers try QUIC first, and many servers pass it only in part, so pages waited or failed. Configurations with TLS refuse QUIC themselves, and that setting was lost when EXray handed a server without TLS to sing-box. It is kept now

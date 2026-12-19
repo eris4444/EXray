@@ -236,6 +236,41 @@ static class E2E
         lock (log) foreach (string l in log.Skip(Math.Max(0, log.Count - 14))) Console.WriteLine("    " + (l.Length > 260 ? l.Substring(0, 260) : l));
     }
 
+    /// <summary>A name server over TCP that knows one address for every name.</summary>
+    static async Task NameServer(System.Net.Sockets.TcpListener l)
+    {
+        while (true)
+        {
+            System.Net.Sockets.TcpClient c; try { c = await l.AcceptTcpClientAsync(); } catch (Exception) { return; }
+            var _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using (c) using (var st = c.GetStream())
+                        while (true)
+                        {
+                            var h = new byte[2]; if (!await Fill(st, h)) return; var q = new byte[h[0] << 8 | h[1]]; if (!await Fill(st, q)) return; int e = 12; while (q[e] != 0) e += q[e] + 1; e += 5; bool v4 = q[e - 3] == 1;
+                            var r = new List<byte>(q.Take(e)); r[2] = 0x81; r[3] = 0x80; r[7] = (byte)(v4 ? 1 : 0); r[8] = r[9] = r[10] = r[11] = 0; if (v4) r.AddRange(new byte[] { 0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 198, 51, 100, 7 });
+                            r.Insert(0, (byte)r.Count); r.Insert(0, 0); await st.WriteAsync(r.ToArray(), 0, r.Count);
+                        }
+                }
+                catch (IOException) { } catch (ObjectDisposedException) { }
+            });
+        }
+    }
+    static async Task<bool> Fill(Stream s, byte[] b) { int n = 0; while (n < b.Length) { int r = await s.ReadAsync(b, n, b.Length - n); if (r == 0) return false; n += r; } return true; }
+    /// <summary>Sends a DNS question to 172.19.0.2 through the SOCKS port, as the VPN does.</summary>
+    static async Task<byte[]> Ask(int port, string name, int type)
+    {
+        using (var c = new System.Net.Sockets.TcpClient()) using (var u = new System.Net.Sockets.UdpClient(0, System.Net.Sockets.AddressFamily.InterNetwork))
+        {
+            await c.ConnectAsync(IPAddress.Loopback, port); var s = c.GetStream(); var b = new byte[2]; await s.WriteAsync(new byte[] { 5, 1, 0 }, 0, 3); if (!await Fill(s, b)) return null;
+            await s.WriteAsync(new byte[] { 5, 3, 0, 1, 0, 0, 0, 0, 0, 0 }, 0, 10); var r = new byte[10]; if (!await Fill(s, r) || r[1] != 0) return null; int relay = r[8] << 8 | r[9];
+            var q = new List<byte> { 0, 0, 0, 1, 172, 19, 0, 2, 0, 53, 0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0 }; foreach (string p in name.Split('.')) { q.Add((byte)p.Length); q.AddRange(Encoding.ASCII.GetBytes(p)); } q.AddRange(new byte[] { 0, 0, (byte)type, 0, 1 });
+            await u.SendAsync(q.ToArray(), q.Count, new IPEndPoint(IPAddress.Loopback, relay)); var got = u.ReceiveAsync(); return await Task.WhenAny(got, Task.Delay(5000)) == got ? got.Result.Buffer.Skip(10).ToArray() : null;
+        }
+    }
+
     static async Task Serve(System.Net.Sockets.TcpClient c)
     {
         try
@@ -392,6 +427,24 @@ static class E2E
             // what the TUN helper will be given
             string tf = Path.Combine(work, "tun.json"); var ts = new Settings { routing = "country", remoteDns = "https://dns.google/dns-query" }; ts.rules.Add(new Rule { process = "steam.exe", outbound = "direct", ports = "27015-27030" }); ts.rules.Add(new Rule { process = "ads", outbound = "block" });
             File.WriteAllText(tf, Json.Write(SingBoxConfig.Tun(ts, new RunContext { MixedPort = 20808, SystemDns = "192.168.1.1" }, new[] { paths.Xray, paths.SingBox }), true)); string chk = Cmd("sing-box.exe", "check -c \"" + tf + "\""); check("tun config", chk.Trim() == "", chk);
+            // a phone: its DNS questions arrive as UDP packets to an address nobody has, and the "dns" section answers them
+            var ns = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); ns.Start(); int nsPort = ((IPEndPoint)ns.LocalEndpoint).Port; var nameServer = NameServer(ns);
+            foreach (Server s in list.Where(x => x.name == "vless raw" || x.name == "tuic" || x.name == "custom json" || x.name == "json bare vless ws" || x.name == "json bare vless xhttp"))
+            {
+                var pp = Net.FreePorts(4); var ctx = new RunContext { AnswerDns = true, MixedPort = pp[0], MetricsPort = pp[1], SingBoxPort = pp[2], RelayPort = pp[3], Spare = Net.FreePorts(CustomConfig.PortsNeeded(s)) }; var st = new Settings { routing = "country", remoteDns = "tcp+local://127.0.0.1:" + nsPort, bypassLan = false }; string err = ""; byte[] a4 = null, a6 = null, https = null; int ms = -1; var procs = new List<CoreProcess>();
+                try
+                {
+                    string f = Path.Combine(work, "phone.json"); File.WriteAllText(f, Json.Write(XrayConfig.Build(s, st, ctx), true));
+                    if (ctx.SideServers.Count > 0) { string g = Path.Combine(work, "phsb.json"); File.WriteAllText(g, Json.Write(SingBoxConfig.Build(ctx.SideServers, ctx.SidePorts, st, ctx, "warning"))); procs.Add(CoreProcess.Start(paths.SingBox, "run -c \"" + g + "\"", core)); await procs[0].WaitReady(ctx.SidePorts.Last(), CancellationToken.None); }
+                    procs.Add(CoreProcess.Start(paths.Xray, "run -c \"" + f + "\"", core)); await procs.Last().WaitReady(pp[0], CancellationToken.None);
+                    a4 = await Ask(pp[0], "www.example.com", 1); a6 = await Ask(pp[0], "www.example.com", 28); https = await Ask(pp[0], "www.example.com", 65); ms = await Http.Delay(pp[0], set.testUrl, 8000, CancellationToken.None);
+                }
+                catch (Exception e) { err = e.ToString(); }
+                finally { foreach (var p in procs) p.Dispose(); }
+                check("phone dns A " + s.name, a4 != null && a4.Length > 16 && a4[7] == 1 && a4.Skip(a4.Length - 4).SequenceEqual(new byte[] { 198, 51, 100, 7 }), err + (a4 == null ? "no answer" : BitConverter.ToString(a4)));
+                check("phone dns AAAA is empty " + s.name, a6 != null && a6[7] == 0, a6 == null ? "no answer" : BitConverter.ToString(a6)); check("phone dns HTTPS does not hang " + s.name, https != null, "no answer"); check("phone traffic " + s.name, ms > 0, err);
+            }
+            ns.Stop();
             int sp = -1; await t.One(list[0], set, false, port => { sp = port; return Task.FromResult(0); }, () => { }, CancellationToken.None); check("single instance", sp > 0, "");
         }
         hl.Stop(); try { Directory.Delete(work, true); } catch (IOException) { }

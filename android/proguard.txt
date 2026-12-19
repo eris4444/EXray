@@ -1,0 +1,2 @@
+-keep class ir.eris.exray.** { *; }
+-keep class hev.htproxy.** { *; }

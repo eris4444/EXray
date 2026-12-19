@@ -1,5 +1,5 @@
 // Frame of the window: title bar, navigation, events from the host and the global shortcuts.
-import { S, T, h, $, icon, call, on, run, toast, ask, menu, dialog, tr } from './core.js';
+import { S, T, h, $, $$, icon, call, on, run, toast, ask, menu, dialog, tr } from './core.js';
 import { home } from './home.js';
 import { servers } from './servers.js';
 import { subs, routing, activity } from './pages.js';
@@ -12,6 +12,7 @@ let name = 'home', page = null;
 const pageTitles = () => [['home', T('Home', 'خانه')], ['servers', T('Servers', 'سرورها')], ['subs', T('Subscriptions', 'اشتراک‌ها')], ['routing', T('Routing', 'مسیریابی')], ['activity', T('Activity', 'گزارش')], ['settings', T('Settings', 'تنظیمات')]];
 
 export function go(to, arg) {
+  $('.veil')?.click(); document.body.dataset.page = to;
   if (page?.leave) page.leave();
   name = to; page = PAGES[to](arg); const m = $('main'); m.replaceChildren(page.el); if (page.enter) page.enter();
   for (const b of document.querySelectorAll('nav button')) b.dataset.p === to ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
@@ -27,17 +28,27 @@ function frame() {
   const bar = h('div', { id: 'bar' },
     h('div', { class: 'brand' }, h('img', { src: 'img/logo.png', alt: '' }), 'EXray'), h('div', { class: 'grow' }), h('span', { id: 'new' }),
     h('button', { class: 'lang', lang: S.fa ? 'en' : 'fa', title: S.fa ? 'Switch to English' : 'تغییر زبان به فارسی', onclick: () => run(call('settings', { lang: S.fa ? 'en' : 'fa' })) }, S.fa ? 'English' : 'فارسی'),
-    w('min', T('Minimise', 'کوچک کردن'), 'min'), w('max', T('Maximise', 'بزرگ کردن'), S.win.max ? 'unmax' : 'max'), w('close', T('Close', 'بستن'), 'close', 'x'));
-  bar.addEventListener('mousedown', e => { if (e.button || e.target.closest('button')) return; e.preventDefault(); call('win', { op: e.detail === 2 ? 'max' : 'drag' }); });
-  bar.addEventListener('contextmenu', e => { if (!e.target.closest('button')) call('win', { op: 'menu' }); });
+    S.phone ? h('button', { class: 'ico act-go', 'aria-label': T('Activity', 'گزارش'), onclick: () => go('activity') }, icon('activity')) : [w('min', T('Minimise', 'کوچک کردن'), 'min'), w('max', T('Maximise', 'بزرگ کردن'), S.win.max ? 'unmax' : 'max'), w('close', T('Close', 'بستن'), 'close', 'x')]);
+  if (!S.phone) bar.addEventListener('mousedown', e => { if (e.button || e.target.closest('button')) return; e.preventDefault(); call('win', { op: e.detail === 2 ? 'max' : 'drag' }); });
+  if (!S.phone) bar.addEventListener('contextmenu', e => { if (!e.target.closest('button')) call('win', { op: 'menu' }); });
   const ic = { home: 'home', servers: 'servers', subs: 'subs', routing: 'routing', activity: 'activity', settings: 'settings' };
   const nav = h('nav', { 'aria-label': T('Pages', 'صفحه‌ها') }, pageTitles().map(([id, t]) => h('button', { 'data-p': id, class: id === 'settings' ? 'end' : '', onclick: () => go(id) }, icon(ic[id]), t)));
   $('#app').replaceChildren(bar, nav, h('main')); newBadge();
 }
 function newBadge() { const b = $('#new'); if (b) b.replaceChildren(...(S.update ? [h('button', { class: 'new', dir: 'auto', onclick: updateDialog }, T('Update to ', 'به‌روزرسانی به ') + S.update.version)] : [])); }
 
+/** The phone has its own stylesheet and a few dialogs of its own (android/web). */
+async function dress() {
+  const r = document.documentElement; r.dataset.os = 'android'; for (const s of document.styleSheets) for (const x of s.cssRules) if (x.selectorText?.includes(':hover')) x.selectorText = x.selectorText.replaceAll(':hover', ':active'); // a finger does not hover
+  const l = h('link', { rel: 'stylesheet', href: 'css/phone.css' }), ready = new Promise(ok => l.onload = l.onerror = ok); document.head.append(l); [S.ext] = await Promise.all([import('./phone.js'), ready]);
+}
+/** The back button of the phone. Returns false when there is nothing left to close. */
+window.exrayBack = () => {
+  const v = $('.veil'), d = $$('dialog[open]').pop(); if (v) v.click(); else if (d) d.close(); else if (page?.back?.()) return true; else if (name !== 'home') go('home'); else return false; return true;
+};
+
 async function load(first) {
-  const d = await call('init');
+  if (first && S.phone) await dress(); const d = await call('init');
   Object.assign(S, { version: d.version, fa: d.persian, settings: d.settings, servers: d.servers, subs: d.subs, state: d.state, traffic: d.traffic, log: d.log, win: d.window, dataDir: d.dataDir, lanIp: d.lanIp, update: d.update, selected: d.settings.selected });
   document.body.classList.toggle('maxed', S.win.max); look(); frame(); go(name);
   if (first && d.recovered) toast(T('The data file was damaged, so the last good copy was restored', 'فایل داده خراب بود؛ آخرین نسخه‌ی سالم برگردانده شد'), 'error');

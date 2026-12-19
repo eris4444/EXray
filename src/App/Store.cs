@@ -15,7 +15,7 @@ namespace EXray.App
     /// <summary>Servers, subscriptions and settings on disk. Used from the UI thread only.</summary>
     public sealed class Store
     {
-        readonly string dir; readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 700 };
+        readonly string dir; readonly UiTimer timer = new UiTimer { Interval = 700 };
         bool dirtyServers, dirtySettings;
         public List<Server> Servers = new List<Server>(); public List<Subscription> Subs = new List<Subscription>(); public Settings Set = new Settings();
         public bool Recovered { get; private set; }
@@ -50,7 +50,11 @@ namespace EXray.App
         static void Save(string f, string text)
         {
             string t = f + ".tmp"; using (var s = new FileStream(t, FileMode.Create, FileAccess.Write)) { byte[] b = new UTF8Encoding(false).GetBytes(text); s.Write(b, 0, b.Length); s.Flush(true); }
+#if ANDROID
+            if (File.Exists(f)) File.Copy(f, f + ".bak", true); File.Move(t, f, true); // Android does not allow the links File.Replace uses
+#else
             if (File.Exists(f)) File.Replace(t, f, f + ".bak", true); else File.Move(t, f);
+#endif
         }
         public JObj Data() { return new JObj { { "version", 1 }, { "subs", new JArr(Subs.Select(Json.ToObj)) }, { "servers", new JArr(Servers.Select(Json.ToObj)) } }; }
         public void ServersChanged() { dirtyServers = true; timer.Start(); }

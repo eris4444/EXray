@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -23,21 +22,21 @@ namespace EXray.App
             Version x, y; return Version.TryParse(a.TrimStart('v'), out x) && Version.TryParse(b.TrimStart('v'), out y) && x > y;
         }
 
-        /// <summary>Returns { version, notes, url, sha, size } when a newer release exists, otherwise null.</summary>
-        public static async Task<JObj> Check(int port)
+        /// <summary>Returns { version, notes, name, url, sha, size } when a newer release has a file for this copy, otherwise null.</summary>
+        public static async Task<JObj> Check(int port, Func<string, bool> mine)
         {
             using (HttpClient c = Client(port, 15000))
             {
                 JObj r = Json.ParseObj(await c.GetStringAsync("https://api.github.com/repos/" + Repo + "/releases/latest")); string v = r.Str("tag_name").TrimStart('v'); if (!Newer(v, Program.Version)) return null;
-                JObj a = (r.Arr("assets") ?? new JArr()).Objects().FirstOrDefault(x => x.Str("name").StartsWith("EXray-Setup-") && x.Str("name").EndsWith(".exe")); if (a == null) return null;
-                string d = a.Str("digest"); return new JObj { { "version", v }, { "notes", r.Str("body") }, { "url", a.Str("browser_download_url") }, { "sha", d.StartsWith("sha256:") ? d.Substring(7) : "" }, { "size", a.Long("size") } };
+                JObj a = (r.Arr("assets") ?? new JArr()).Objects().FirstOrDefault(x => mine(x.Str("name"))); if (a == null) return null;
+                string d = a.Str("digest"); return new JObj { { "version", v }, { "notes", r.Str("body") }, { "name", a.Str("name") }, { "url", a.Str("browser_download_url") }, { "sha", d.StartsWith("sha256:") ? d.Substring(7) : "" }, { "size", a.Long("size") } };
             }
         }
 
         public static async Task<string> Download(JObj u, string dir, int port, Action<int> progress)
         {
             if (u.Str("sha").Length != 64 || !u.Str("url").StartsWith("https://github.com/" + Repo + "/releases/download/")) throw new FormatException("The release has no checksum, so it cannot be installed automatically");
-            Directory.CreateDirectory(dir); string f = Path.Combine(dir, "EXray-Setup-" + u.Str("version") + ".exe"); await Save(u.Str("url"), f, u.Str("sha"), port, progress); return f;
+            Directory.CreateDirectory(dir); string f = Path.Combine(dir, Path.GetFileName(u.Str("name"))); await Save(u.Str("url"), f, u.Str("sha"), port, progress); return f;
         }
 
         public static async Task UpdateGeo(string data, int port, Action<int> progress)
@@ -71,7 +70,5 @@ namespace EXray.App
             }
             finally { if (File.Exists(part)) try { File.Delete(part); } catch (IOException) { } }
         }
-
-        public static void Install(string setup) { Process.Start(new ProcessStartInfo(setup, "/update \"/D=" + Program.AppDir + "\"") { UseShellExecute = true }); }
     }
 }

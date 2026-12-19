@@ -14,6 +14,9 @@ using System.Threading.Tasks;
 
 namespace EXray.Sys
 {
+#if ANDROID
+    static class KillJob { public static void Add(Process p) { } } // Android ends the children of an app together with it
+#else
     /// <summary>Child processes in this job die with the app, even if the app is killed, so a core can never be left running.</summary>
     static class KillJob
     {
@@ -37,6 +40,7 @@ namespace EXray.Sys
         [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr j, IntPtr p);
     }
 
+#endif
     /// <summary>One running xray.exe or sing-box.exe.</summary>
     public sealed class CoreProcess : IDisposable
     {
@@ -108,12 +112,26 @@ namespace EXray.Sys
     public static class Net
     {
         static int cursor;
+#if ANDROID
+        // Apps may not read the list of open ports, so it has to be tried.
+        public static bool IsListening(int port)
+        {
+            using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)) try { s.Connect(IPAddress.Loopback, port); return true; } catch (SocketException) { return false; }
+        }
+        static HashSet<int> Busy() { return new HashSet<int>(); }
+        public const bool Phone = true; public static Func<string> Dns;
+        public static string SystemDns() { return Dns == null ? "" : Dns(); }
+        public static string ProcessByPort(int port) { return ""; }
+#else
+        public const bool Phone = false;
+        static HashSet<int> Busy() { return new HashSet<int>(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Select(x => x.Port)); }
         public static bool IsListening(int port)
         {
             foreach (IPEndPoint e in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()) if (e.Port == port) return true;
             return false;
         }
 
+#endif
         /// <summary>Returns the wanted port, or the next one that is free for both TCP and UDP.</summary>
         public static int FreePort(int wanted)
         {
@@ -123,7 +141,7 @@ namespace EXray.Sys
         /// <summary>Distinct free ports. A moving start avoids handing the same port to two tests that overlap.</summary>
         public static List<int> FreePorts(int count)
         {
-            var used = new HashSet<int>(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Select(x => x.Port)); var r = new List<int>();
+            HashSet<int> used = Busy(); var r = new List<int>();
             for (int tries = 0; tries < 20000 && r.Count < count; tries++)
             {
                 int p = 21000 + (int)((uint)Interlocked.Increment(ref cursor) % 26000);
@@ -146,6 +164,7 @@ namespace EXray.Sys
             catch (SocketException) { return false; }
         }
 
+#if !ANDROID
         static NetworkInterface Physical()
         {
             foreach (NetworkInterface n in NetworkInterface.GetAllNetworkInterfaces().OrderBy(x => x.NetworkInterfaceType == NetworkInterfaceType.Ethernet ? 0 : 1))
@@ -218,5 +237,6 @@ namespace EXray.Sys
             }
             return r;
         }
+#endif
     }
 }

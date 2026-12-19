@@ -23,22 +23,18 @@ namespace EXray.App
             public bool checking, plain;
         }
 
-        readonly Store store; readonly Paths paths; readonly SynchronizationContext ui; readonly SystemProxy proxy; readonly Tun tun; readonly SemaphoreSlim gate = new SemaphoreSlim(1, 1);
-        readonly List<CoreProcess> cores = new List<CoreProcess>(); CancellationTokenSource op = new CancellationTokenSource(), life = new CancellationTokenSource(); string tunKey = ""; int epoch;
+        readonly Store store; readonly Paths paths; readonly SynchronizationContext ui; readonly ILink link; readonly SemaphoreSlim gate = new SemaphoreSlim(1, 1);
+        readonly List<CoreProcess> cores = new List<CoreProcess>(); CancellationTokenSource op = new CancellationTokenSource(), life = new CancellationTokenSource(); int epoch;
         public readonly Status Now = new Status();
         public event Action Changed; public event Action<JObj> Traffic; public event Action<string> Log; public event Action<JObj> Activity; public event Action<string, string> Notice; // kind, text
 
-        public Engine(Store store, Paths paths, string exe)
+        public Engine(Store store, Paths paths, ILink link)
         {
-            this.store = store; this.paths = paths; ui = SynchronizationContext.Current;
-            proxy = new SystemProxy(paths.Data); tun = new Tun(exe, paths.SingBox, paths.Run);
-            tun.Died += () => ui.Post(_ => { if (Now.state == "on") Crash("The TUN adapter stopped"); }, null);
+            this.store = store; this.paths = paths; this.link = link; ui = SynchronizationContext.Current; link.Died += why => { if (Now.state == "on") Crash(why); };
         }
-        /// <summary>Repairs the Windows proxy if the previous run ended without cleaning up.</summary>
-        public void Recover() { try { proxy.Restore(); } catch (Exception e) when (e is IOException || e is System.ComponentModel.Win32Exception || e is UnauthorizedAccessException) { } }
 
         public bool On { get { return Now.state == "on" || Now.state == "reconnecting"; } }
-        public bool TunActive { get { return tun.Running; } }
+        public bool Inside { get { return link.Inside; } }
         void Fire() { if (Changed != null) Changed(); }
 
         // ---------- connect ----------
@@ -64,15 +60,14 @@ namespace EXray.App
         void StopCores() { life.Cancel(); life = new CancellationTokenSource(); epoch++; foreach (CoreProcess c in cores) c.Dispose(); cores.Clear(); }
         void Down(bool restoreSystem)
         {
-            StopCores(); if (!restoreSystem) return;
-            tun.Stop(); tunKey = ""; try { proxy.Restore(); } catch (Exception e) when (e is IOException || e is System.ComponentModel.Win32Exception) { Say("The Windows proxy setting could not be restored: " + e.Message); }
+            StopCores(); if (restoreSystem) link.Down(Say);
         }
         void Say(string t) { if (Log != null) Log("EXray: " + t); }
 
         async Task Start(Server s, CancellationToken ct)
         {
             StopCores(); Settings set = store.Set;
-            List<int> free = Net.FreePorts(3); var c = new RunContext { MixedPort = Net.FreePort(set.port), MetricsPort = free[0], SingBoxPort = free[1], RelayPort = free[2], Tun = set.mode == "tun", SystemDns = Net.SystemDns(), Spare = Net.FreePorts(CustomConfig.PortsNeeded(s)) };
+            List<int> free = Net.FreePorts(3); var c = new RunContext { MixedPort = Net.FreePort(set.port), MetricsPort = free[0], SingBoxPort = free[1], RelayPort = free[2], Spare = Net.FreePorts(CustomConfig.PortsNeeded(s)) }; await link.Prepare(set, c, ct);
             foreach (Server v in CustomConfig.NeedPin(s)) c.Pins[v.id] = await Tester.FetchPin(v); ct.ThrowIfCancellationRequested();
             JObj cfg = XrayConfig.Build(s, set, c); string inTag = XrayConfig.InboundTag(cfg); int me = ++epoch; Action died = () => ui.Post(_ => { if (epoch == me && Now.state == "on") Crash("The core stopped"); }, null);
             if (c.SideServers.Count > 0)
@@ -81,19 +76,7 @@ namespace EXray.App
             }
             CoreProcess x = Run(paths.Xray, "xray.json", cfg, died); await x.WaitReady(c.MixedPort, ct);
 
-            if (set.mode == "tun")
-            {
-                // Another program's proxy would take the browsers past the tunnel, or into nothing once that program is closed.
-                try { proxy.Clear(); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.ComponentModel.Win32Exception) { Say("The Windows proxy setting could not be changed: " + e.Message); }
-                JObj t = SingBoxConfig.Tun(set, c, new[] { paths.Xray, paths.SingBox }); string key = Json.Write(t);
-                if (!tun.Running || tunKey != key) { tunKey = ""; await tun.Start(t, ct); tunKey = key; }
-            }
-            else
-            {
-                if (tun.Running) { tun.Stop(); tunKey = ""; }
-                if (set.mode == "system") proxy.Set(c.MixedPort); else proxy.Restore();
-            }
-            ct.ThrowIfCancellationRequested();
+            await link.Up(set, c, ct); ct.ThrowIfCancellationRequested();
             Now.state = "on"; Now.mode = set.mode; Now.port = c.MixedPort; Now.lanPort = set.lan ? XrayConfig.LanPort(c.MixedPort) : 0; Now.since = Util.Now(); Now.core = c.SideServers.Count > 0 ? "sing-box" : "Xray"; Now.plain = c.Plain; Fire();
             Count(c.MetricsPort, inTag, s.proto == "custom", life.Token); Health(s.id, life.Token);
         }
@@ -154,11 +137,13 @@ namespace EXray.App
         public async Task<Server> FindBest(List<Server> list, CancellationToken ct)
         {
             Server best = null; object l = new object(); var t = new Tester(paths);
-            await t.Latency(list, store.Set, tun.Running, (s, ms) => { lock (l) { s.ping = ms; if (ms > 0 && (best == null || ms < best.ping)) best = s; } ui.Post(_ => { if (Tested != null) Tested(s); }, null); }, ct); store.ServersChanged(); return best;
+            await t.Latency(list, store.Set, link.Inside, (s, ms) => { lock (l) { s.ping = ms; if (ms > 0 && (best == null || ms < best.ping)) best = s; } ui.Post(_ => { if (Tested != null) Tested(s); }, null); }, ct); store.ServersChanged(); return best;
         }
         public event Action<Server> Tested;
 
         // ---------- traffic ----------
+        /// <summary>Milliseconds between two readings. A phone reads less often while nobody looks.</summary>
+        public Func<int> Pace = () => 1000;
         async void Count(int port, string inTag, bool whole, CancellationToken ct)
         {
             long pu = 0, pd = 0, su = 0, sd = 0, du0 = 0, dd0 = 0; var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -174,7 +159,7 @@ namespace EXray.App
                         if (Traffic != null) Traffic(new JObj { { "up", (long)(a / sec) }, { "down", (long)(b / sec) }, { "sup", su }, { "sdown", sd }, { "direct", (long)((Math.Max(0, du - du0) + Math.Max(0, dd - dd0)) / sec) }, { "tup", store.Set.totalUp }, { "tdown", store.Set.totalDown } }); du0 = du; dd0 = dd;
                     }
                     catch (HttpRequestException) { } catch (TaskCanceledException) { } catch (JsonException) { }
-                    try { await Task.Delay(1000, ct); } catch (OperationCanceledException) { return; }
+                    try { await Task.Delay(Pace(), ct); } catch (OperationCanceledException) { return; }
                 }
         }
         static JObj Get(JObj o, params string[] path) { foreach (string p in path) { o = o == null ? null : o.Obj(p); } return o ?? new JObj(); }

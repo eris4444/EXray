@@ -71,6 +71,11 @@ namespace EXray.Core
                 rules.Add(new JObj { { "type", "field" }, { "inboundTag", JArr.Of(rt) }, { "outboundTag", Util.First(x.Via, DirectTag) } }); direct |= x.Via == "";
             }
             if (direct) o.Arr("outbounds").Add(new JObj { { "tag", DirectTag }, { "protocol", "freedom" }, { "settings", new JObj() } });
+            if (c.AnswerDns && outs.Count > 0)
+            {
+                rules.Add(XrayConfig.DnsRule(tag)); o.Arr("outbounds").Add(XrayConfig.DnsOut());
+                JObj d = o.Obj("dns"); if (d == null || d.Arr("servers") == null || d.Arr("servers").Count == 0) o["dns"] = new JObj { { "servers", JArr.Of(Util.First(set.remoteDns, "https://1.1.1.1/dns-query")) }, { "queryStrategy", set.ipv6 ? "UseIP" : "UseIPv4" } };
+            }
             if (noQuic)
             {
                 rules.Add(new JObj { { "type", "field" }, { "inboundTag", local }, { "network", "udp" }, { "port", "443" }, { "outboundTag", BlockTag } });
