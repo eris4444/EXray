@@ -1,3 +1,19 @@
+## EXray 1.3.0
+
+**A new look for the Android app**, made to be used with one thumb.
+
+- Home: one big round button under the planet. The marks around the planet show the traffic of the last two minutes, second by second
+- Choose a server without leaving home: tap it, or pull the drawer up. The fastest server is one tap away, and so are routing and the apps in the tunnel
+- Tap the time under "Connected" for everything about the connection: exit address, data, delay, ports
+- The first start offers what is needed then: paste a link, scan a QR code
+- Subscriptions are cards with a dial of the data that is left
+- Settings are a short list with one page per subject. Tapping anywhere on a line flips its switch
+- Sheets close when they are pulled down. Connecting answers with a short vibration
+- Small phones, phones held sideways and tablets each get a layout that fits
+- Fixed: lifting the finger after holding a server could press an entry of the menu that had just opened
+
+Windows: dates and times in Persian use the same digits as the rest of the window.
+
 ## EXray 1.2.1
 
 - Windows: the server list on the home page can be made wider or narrower. Drag its edge. From 400 pixels it shows full names and the type of every server, from 560 their addresses too. The width is remembered; double-click the edge for the usual one

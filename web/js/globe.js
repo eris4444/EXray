@@ -37,8 +37,7 @@ export class Globe {
     const r = this.stage.getBoundingClientRect(); if (!r.width) return; const d = Math.min(2, devicePixelRatio || 1); this.W = r.width; this.H = r.height; this.d = d;
     for (const c of [this.base, this.top]) { c.width = Math.round(r.width * d); c.height = Math.round(r.height * d); }
     this.R = Math.min(r.width * .45, r.height * .415); this.cx = r.width / 2; this.cy = r.height * .475;
-    // what is kept free above and below
-    const room = this.room?.(); if (room) { const free = r.height - room[0] - room[1]; this.R = Math.max(60, Math.min(r.width * .455, free / 2)); this.cy = room[0] + free / 2; }
+    const at = this.place?.(r.width, r.height); if (at) { [this.cx, this.cy, this.R] = at; this.R = Math.max(30, this.R); }
     this.dirty = true; this.wake();
   }
   /** s: {state, cc} */
@@ -110,6 +109,18 @@ export class Globe {
     }
     g.globalAlpha = 1; const dot = (p, col, r) => { g.fillStyle = col; g.globalAlpha = p[2] < 0 ? .55 : 1; g.beginPath(); g.arc(p[0], p[1], r, 0, 7); g.fill(); g.globalAlpha = 1; };
     dot(a, c.text, 3.4); g.strokeStyle = c.text; g.lineWidth = 1; g.globalAlpha = .6; g.beginPath(); g.arc(a[0], a[1], 7.5, 0, 7); g.stroke(); g.globalAlpha = 1; if (b && (on || this.reach > .95)) { dot(b, c.beam, 5); dot(b, c.light ? '#fff' : '#fff4df', 2.2); }
+    if (this.dial) this.drawDial(g, on, busy);
     this.label(a, b && on ? b : null);
+  }
+  /** Marks around the planet. Connected, each one is a second of the last two minutes and grows with its traffic; while connecting, a light runs around them. `dial`: {list: [[down, up], …], gap: degrees kept free at the bottom, rtl}. */
+  drawDial(g, on, busy) {
+    const { cx, cy, R, c, dial } = this, step = 3, n = Math.floor((360 - 2 * dial.gap) / step), list = dial.list || [], still = this.still.matches, size = this.marks?.length === n ? this.marks : this.marks = new Float32Array(n), head = still ? n : (this.t * 70) % (n + 34); g.lineCap = 'round'; g.lineWidth = 2;
+    for (let i = 0; i < n; i++) {
+      const v = on && list[list.length - 1 - i], x = v ? v[0] + v[1] : 0, want = x < 2000 ? 0 : Math.min(1, Math.log10(x / 2000) / 3.7); size[i] += (want - size[i]) * (still || !on ? 1 : .3);
+      const a = (90 + (dial.rtl ? -1 : 1) * (dial.gap + i * step)) * RAD, cos = Math.cos(a), sin = Math.sin(a), r0 = R + 10, r1 = r0 + 4 + size[i] * 15; let lit = on ? Math.max(.34, 1 - i / n * .75) : 0; if (busy) lit = still ? .7 : Math.max(0, 1 - Math.abs(head - i - 12) / 14);
+      if (this.flash > 0) lit = Math.max(lit, this.flash);
+      g.strokeStyle = c.line; g.globalAlpha = .26 * (1 - lit); g.beginPath(); g.moveTo(cx + cos * r0, cy + sin * r0); g.lineTo(cx + cos * r1, cy + sin * r1); if (lit < 1) g.stroke(); if (lit) { g.strokeStyle = c.beam; g.globalAlpha = lit; g.stroke(); }
+    }
+    g.globalAlpha = 1;
   }
 }

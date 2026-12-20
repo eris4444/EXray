@@ -5,7 +5,7 @@ import { groupsOf, groupHead, isOpen } from './groups.js';
 import { addDialog, serverDialog, qrDialog, configDialog, importText } from './forms.js';
 import { go } from './app.js';
 
-const ROW = S.phone ? 66 : 58, HEAD = S.phone ? 80 : 74, keep = { tab: 'all', sort: '', dir: 1 };
+const ROW = S.phone ? 70 : 58, HEAD = S.phone ? 98 : 74, keep = { tab: 'all', sort: '', dir: 1 };
 
 export function servers(tabTo) {
   if (tabTo !== undefined) keep.tab = tabTo;
@@ -31,14 +31,14 @@ export function servers(tabTo) {
     // Under "all" every subscription gets its own header; the page of one subscription shows just that one.
     const all = keep.tab === 'all', one = S.subs.find(x => x.id === keep.tab), parts = all && S.subs.length ? groupsOf(match).filter(g => g[1].length || !q) : one && !q ? [[one, match]] : null; let y = 6; view = []; pos = []; heads = [];
     for (const [x, l] of parts || [[null, match]]) { if (parts) { heads.push({ y, x, l, close: all }); y += HEAD; } if (parts && all && !isOpen(x ? x.id : '')) continue; for (const s of l) { view.push(s); pos.push(y); y += ROW; } }
-    focus = at ? view.findIndex(s => s.id === at) : -1; inner.style.height = y + 10 + 'px'; for (const e of drawn.values()) e.remove(); drawn.clear(); head(); paint(true); picks();
+    focus = at ? view.findIndex(s => s.id === at) : -1; inner.style.height = y + (S.phone ? 84 : 10) + 'px'; for (const e of drawn.values()) e.remove(); drawn.clear(); head(); paint(true); picks();
   }
   function head() {
     const n = f => S.servers.reduce((a, s) => a + (f(s) ? 1 : 0), 0), list = [['all', T('All', 'همه'), S.servers.length], ['fav', T('Favourites', 'محبوب‌ها'), n(s => s.fav)], ['mine', T('Added by hand', 'دستی'), n(s => !s.sub)], ...S.subs.map(x => [x.id, x.name || new URL(x.url).host, n(s => s.sub === x.id)])];
     tabs.replaceChildren(...list.filter(t => t[0] === 'all' || t[2] || t[0] === keep.tab || S.subs.some(x => x.id === t[0])).map(([id, t, c]) => h('button', { role: 'tab', 'aria-selected': String(keep.tab === id), onclick: () => { keep.tab = id; sel.clear(); focus = -1; box.scrollTop = 0; compute(); } }, h('bdi', {}, t), h('small', { class: 'num' }, c))));
     const col = (k, t) => h('button', { 'aria-sort': keep.sort === k ? (keep.dir > 0 ? 'down' : 'up') : null, onclick: () => { if (keep.sort !== k) { keep.sort = k; keep.dir = 1; } else if (keep.dir > 0) keep.dir = -1; else keep.sort = ''; compute(); } }, t);
     cols.replaceChildren(h('span'), h('span'), col('name', T('Server', 'سرور')), col('addr', T('Address', 'آدرس')), col('ping', T('Delay', 'تأخیر')), col('speed', T('Speed', 'سرعت')), h('span'));
-    const empty = !match.length && !heads.length; none.hidden = !empty; none.style.display = empty ? '' : 'none'; box.style.display = cols.style.display = empty ? 'none' : '';
+    el.classList.toggle('void', !S.servers.length); const empty = !match.length && !heads.length; none.hidden = !empty; none.style.display = empty ? '' : 'none'; box.style.display = cols.style.display = empty ? 'none' : '';
     if (empty) none.replaceChildren(...(S.servers.length ? [h('h2', {}, q ? T('Nothing matches “', 'چیزی برای «') + find.value + T('”', '» پیدا نشد') : T('This group is empty', 'این گروه خالی است')), h('p', {}, keep.tab === 'fav' ? S.phone ? T('Hold a server and choose “Add to favourites” to keep it here.', 'انگشت را روی یک سرور نگه دارید و «افزودن به محبوب‌ها» را بزنید تا اینجا بماند.') : T('Click the star beside a server to keep it here.', 'ستاره‌ی کنار هر سرور را بزنید تا اینجا بماند.') : T('Try another group or search.', 'گروه یا جست‌وجوی دیگری را امتحان کنید.'))] : [h('h2', {}, T('Add your first server', 'اولین سرور را اضافه کنید')), h('p', {}, S.phone ? T('Copy a share link or a subscription address and add it here, or read a QR code with the camera.', 'لینک سرور یا آدرس اشتراک را کپی کنید و اینجا اضافه کنید، یا کد QR را با دوربین بخوانید.') : T('Copy a share link or a subscription address and paste it here with Ctrl+V. You can also drop a file on this window or read a QR code from the screen.', 'لینک سرور یا آدرس اشتراک را کپی کنید و همین‌جا Ctrl+V بزنید. می‌توانید فایل را روی پنجره رها کنید یا کد QR را از صفحه بخوانید.')), h('div', { class: 'go' }, h('button', { class: 'btn main', onclick: () => importText() }, T('Paste from clipboard', 'چسباندن از کلیپ‌بورد')), h('button', { class: 'btn', onclick: () => addDialog() }, T('Other ways', 'راه‌های دیگر')))]));
     tester();
   }
@@ -82,7 +82,7 @@ export function servers(tabTo) {
   function context(at, s) {
     const l = sel.size > 1 ? picked() : [s], one = l.length === 1, link = s.proto !== 'custom';
     menu(at, one ? [['bolt', T('Connect', 'اتصال'), () => connect(s)], S.phone && ['star', s.fav ? T('Remove from favourites', 'حذف از محبوب‌ها') : T('Add to favourites', 'افزودن به محبوب‌ها'), () => star(s)], S.phone && ['tick', T('Select', 'انتخاب'), () => { sel.add(s.id); paint(); picks(); }], null, ['timer', T('Real delay', 'تأخیر واقعی'), () => start(l, 'real')], ['down', T('Download speed', 'سرعت دانلود'), () => start(l, 'speed')], null, ['edit', T('Edit', 'ویرایش'), () => serverDialog(s.id)], ['copy', T('Duplicate', 'ساختن کپی'), () => run(call('duplicate', { id: s.id }), T('Duplicated', 'کپی ساخته شد'))], ['link', T('Copy link', 'کپی لینک'), () => copy(l)], link && ['qr', T('Show QR code', 'نمایش کد QR'), () => qrDialog({ id: s.id }, nameOf(s))], ['file', T('Show configuration', 'نمایش کانفیگ'), () => configDialog(s)], null, ['trash', T('Delete', 'حذف'), () => remove(l), 'danger']]
-      : [['timer', T('Real delay', 'تأخیر واقعی'), () => start(l, 'real')], ['down', T('Download speed', 'سرعت دانلود'), () => start(l, 'speed')], ['copy', T('Copy links', 'کپی لینک‌ها'), () => copy(l)], null, ['trash', T('Delete', 'حذف'), () => remove(l), 'danger']]);
+      : [['timer', T('Real delay', 'تأخیر واقعی'), () => start(l, 'real')], ['down', T('Download speed', 'سرعت دانلود'), () => start(l, 'speed')], ['copy', T('Copy links', 'کپی لینک‌ها'), () => copy(l)], null, ['trash', T('Delete', 'حذف'), () => remove(l), 'danger']], one ? nameOf(s) : T(`${l.length} selected`, `${l.length} سرور انتخاب شده`));
   }
   function move(i, e) { if (!view.length) return; i = Math.max(0, Math.min(view.length - 1, i)); if (e.shiftKey && anchor >= 0) sel = new Set(view.slice(Math.min(anchor, i), Math.max(anchor, i) + 1).map(s => s.id)); else { sel = new Set([view[i].id]); anchor = i; } focus = i; const y = pos[i] - 6; if (y < box.scrollTop) box.scrollTop = i ? y : 0; else if (y + ROW + 12 > box.scrollTop + box.clientHeight) box.scrollTop = y + ROW + 12 - box.clientHeight; paint(); picks(); }
   const size = new ResizeObserver(() => paint());

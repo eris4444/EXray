@@ -4,19 +4,23 @@ import { home } from './home.js';
 import { servers } from './servers.js';
 import { subs, routing, activity } from './pages.js';
 import { settings } from './settings.js';
-import { importText, updateDialog } from './forms.js';
+import { addDialog, importText, updateDialog } from './forms.js';
 
 const PAGES = { home, servers, subs, routing, activity, settings };
-let name = 'home', page = null;
+let name = 'home', page = null, from = 'home';
+const INNER = ['routing', 'activity']; // on the phone these open from another page and have a way back
 
 const pageTitles = () => [['home', T('Home', 'خانه')], ['servers', T('Servers', 'سرورها')], ['subs', T('Subscriptions', 'اشتراک‌ها')], ['routing', T('Routing', 'مسیریابی')], ['activity', T('Activity', 'گزارش')], ['settings', T('Settings', 'تنظیمات')]];
 
 export function go(to, arg) {
-  $('.veil')?.click(); document.body.dataset.page = to;
+  $('.veil')?.click(); document.body.dataset.page = to; if (!INNER.includes(to)) from = to;
   if (page?.leave) page.leave();
-  name = to; page = PAGES[to](arg); const m = $('main'); m.replaceChildren(page.el); if (page.enter) page.enter();
-  for (const b of document.querySelectorAll('nav button')) b.dataset.p === to ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  name = to; page = PAGES[to](arg); const m = $('main'); m.replaceChildren(page.el); if (S.phone) crumb(INNER.includes(to) ? pageTitles().find(p => p[0] === to)[1] : ''); if (page.enter) page.enter();
+  const lit = S.phone && INNER.includes(to) ? 'settings' : to; for (const b of document.querySelectorAll('nav button')) b.dataset.p === lit ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
 }
+
+/** Phone: the title of an inner page with the way back, in place of the top bar. Empty text removes it. */
+export function crumb(title) { $('#crumb').replaceChildren(...(title ? [h('button', { class: 'ico', 'aria-label': T('Back', 'بازگشت'), onclick: () => exrayBack() }, icon('back')), h('h1', {}, title)] : [])); }
 
 function look() {
   const r = document.documentElement, s = S.settings; r.lang = S.fa ? 'fa' : 'en'; r.dir = S.fa ? 'rtl' : 'ltr';
@@ -28,23 +32,23 @@ function frame() {
   const bar = h('div', { id: 'bar' },
     h('div', { class: 'brand' }, h('img', { src: 'img/logo.png', alt: '' }), 'EXray'), h('div', { class: 'grow' }), h('span', { id: 'new' }),
     h('button', { class: 'lang', lang: S.fa ? 'en' : 'fa', title: S.fa ? 'Switch to English' : 'تغییر زبان به فارسی', onclick: () => run(call('settings', { lang: S.fa ? 'en' : 'fa' })) }, S.fa ? 'English' : 'فارسی'),
-    S.phone ? h('button', { class: 'ico act-go', 'aria-label': T('Activity', 'گزارش'), onclick: () => go('activity') }, icon('activity')) : [w('min', T('Minimise', 'کوچک کردن'), 'min'), w('max', T('Maximise', 'بزرگ کردن'), S.win.max ? 'unmax' : 'max'), w('close', T('Close', 'بستن'), 'close', 'x')]);
+    S.phone ? h('button', { class: 'ico', 'aria-label': T('Add servers', 'افزودن سرور'), onclick: () => addDialog() }, icon('plus')) : [w('min', T('Minimise', 'کوچک کردن'), 'min'), w('max', T('Maximise', 'بزرگ کردن'), S.win.max ? 'unmax' : 'max'), w('close', T('Close', 'بستن'), 'close', 'x')]);
   if (!S.phone) bar.addEventListener('mousedown', e => { if (e.button || e.target.closest('button')) return; e.preventDefault(); call('win', { op: e.detail === 2 ? 'max' : 'drag' }); });
   if (!S.phone) bar.addEventListener('contextmenu', e => { if (!e.target.closest('button')) call('win', { op: 'menu' }); });
   const ic = { home: 'home', servers: 'servers', subs: 'subs', routing: 'routing', activity: 'activity', settings: 'settings' };
   const nav = h('nav', { 'aria-label': T('Pages', 'صفحه‌ها') }, pageTitles().map(([id, t]) => h('button', { 'data-p': id, class: id === 'settings' ? 'end' : '', onclick: () => go(id) }, icon(ic[id]), t)));
-  $('#app').replaceChildren(bar, nav, h('main')); newBadge();
+  $('#app').replaceChildren(bar, nav, h('main')); if (S.phone) bar.after(h('div', { id: 'crumb' })); newBadge();
 }
-function newBadge() { const b = $('#new'); if (b) b.replaceChildren(...(S.update ? [h('button', { class: 'new', dir: 'auto', onclick: updateDialog }, T('Update to ', 'به‌روزرسانی به ') + S.update.version)] : [])); }
+function newBadge() { document.body.classList.toggle('fresh', !!S.update); const b = $('#new'); if (b) b.replaceChildren(...(S.update ? [h('button', { class: 'new', dir: 'auto', onclick: updateDialog }, T('Update to ', 'به‌روزرسانی به ') + S.update.version)] : [])); }
 
 /** The phone has its own stylesheet and a few dialogs of its own (android/web). */
 async function dress() {
   const r = document.documentElement; r.dataset.os = 'android'; for (const s of document.styleSheets) for (const x of s.cssRules) if (x.selectorText?.includes(':hover')) x.selectorText = x.selectorText.replaceAll(':hover', ':active'); // a finger does not hover
-  const l = h('link', { rel: 'stylesheet', href: 'css/phone.css' }), ready = new Promise(ok => l.onload = l.onerror = ok); document.head.append(l); [S.ext] = await Promise.all([import('./phone.js'), ready]);
+  const l = h('link', { rel: 'stylesheet', href: 'css/phone.css' }), ready = new Promise(ok => l.onload = l.onerror = ok); document.head.append(l); [S.ext] = await Promise.all([import('./phone.js'), ready]); PAGES.home = S.ext.home;
 }
 /** The back button of the phone. Returns false when there is nothing left to close. */
 window.exrayBack = () => {
-  const v = $('.veil'), d = $$('dialog[open]').pop(); if (v) v.click(); else if (d) d.close(); else if (page?.back?.()) return true; else if (name !== 'home') go('home'); else return false; return true;
+  const v = $('.veil'), d = $$('dialog[open]').pop(); if (v) v.click(); else if (d) d.close(); else if (page?.back?.()) return true; else if (INNER.includes(name)) go(from); else if (name !== 'home') go('home'); else return false; return true;
 };
 
 async function load(first) {
