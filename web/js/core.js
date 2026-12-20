@@ -80,12 +80,14 @@ export function menu(at, items, title) {
   const r = m.getBoundingClientRect(); let x, y; if (at.getBoundingClientRect) { const b = at.getBoundingClientRect(); x = S.fa ? b.right - r.width : b.left; y = b.bottom + 6; if (y + r.height > innerHeight - 8) y = b.top - r.height - 6; } else { x = S.fa ? at.clientX - r.width : at.clientX; y = at.clientY; } m.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, x)) + 'px'; m.style.top = Math.max(8, Math.min(innerHeight - r.height - 8, y)) + 'px';
   const close = () => { m.remove(); if (veil) veil.remove(); removeEventListener('pointerdown', out, true); removeEventListener('keydown', key, true); removeEventListener('blur', close); back?.focus?.({ preventScroll: true }); }, out = e => { if (!m.contains(e.target)) close(); }, key = e => { const b = $$('button', m), i = b.indexOf(document.activeElement); if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } else if (e.key === 'ArrowDown') { e.preventDefault(); b[(i + 1) % b.length].focus(); } else if (e.key === 'ArrowUp') { e.preventDefault(); b[(i - 1 + b.length) % b.length].focus(); } }; setTimeout(() => { if (veil) return; addEventListener('pointerdown', out, true); addEventListener('keydown', key, true); addEventListener('blur', close); }); if (!veil) $('button', m)?.focus({ preventScroll: true });
 }
+/** A short vibration. Browsers refuse it, with an error in the log, before the first tap. */
+export const buzz = ms => { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); };
 /** Touch: runs `f` when a finger rests on the element, and swallows the tap that would follow. */
 export function hold(e, f) {
   let t = 0, x, y; const stop = () => { clearTimeout(t); t = 0; };
   // the menu opens under the finger, so the tap of lifting it has to be swallowed wherever it lands
   const swallow = () => { const no = ev => { ev.stopPropagation(); ev.preventDefault(); }, end = () => setTimeout(() => { removeEventListener('click', no, true); removeEventListener('pointerup', end, true); removeEventListener('pointercancel', end, true); }, 60); addEventListener('click', no, true); addEventListener('pointerup', end, true); addEventListener('pointercancel', end, true); };
-  e.addEventListener('pointerdown', ev => { x = ev.clientX; y = ev.clientY; stop(); t = setTimeout(() => { t = 0; swallow(); navigator.vibrate?.(12); f(); }, 430); });
+  e.addEventListener('pointerdown', ev => { x = ev.clientX; y = ev.clientY; stop(); t = setTimeout(() => { t = 0; swallow(); buzz(12); f(); }, 430); });
   e.addEventListener('pointermove', ev => { if (t && Math.hypot(ev.clientX - x, ev.clientY - y) > 9) stop(); });
   for (const n of ['pointerup', 'pointercancel', 'pointerleave']) e.addEventListener(n, stop);
 }

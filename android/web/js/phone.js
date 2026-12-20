@@ -1,6 +1,6 @@
 // What only the phone has: reading QR codes, choosing apps for the tunnel, the battery setting, and its own shape of the settings and subscriptions.
-import { S, T, h, icon, call, run, toast, dialog, quota, ago, country, tr, $, $$ } from './core.js';
-import { seg, appsText } from './home.js';
+import { S, T, h, icon, call, run, toast, dialog, quota, ago, tr, buzz, $, $$ } from './core.js';
+import { seg, appsText, routes } from './home.js';
 import { line } from './pages.js';
 import { importText } from './forms.js';
 import { knows, low, part, dataLeft, timeLeft, subName } from './groups.js';
@@ -24,7 +24,7 @@ export async function scan() {
   const stop = () => stream.getTracks().forEach(t => t.stop());
   const found = await dialog(T('Scan a QR code', 'خواندن کد QR'), close => {
     const v = h('video', { playsinline: true, muted: true, autoplay: true }); v.muted = true; v.srcObject = stream; v.play().catch(() => { }); let last = 0;
-    const turn = t => { if (!v.isConnected && last) return; if (v.isConnected && v.videoWidth && t - last > 140) { last = t; const x = look(read, v, v.videoWidth, v.videoHeight, 640, true); if (x) { navigator.vibrate?.(30); return close(x); } } requestAnimationFrame(turn); }; requestAnimationFrame(turn);
+    const turn = t => { if (!v.isConnected && last) return; if (v.isConnected && v.videoWidth && t - last > 140) { last = t; const x = look(read, v, v.videoWidth, v.videoHeight, 640, true); if (x) { buzz(30); return close(x); } } requestAnimationFrame(turn); }; requestAnimationFrame(turn);
     return h('div', { class: 'cam' }, v, h('i'), h('p', {}, T('Hold the code inside the frame.', 'کد را داخل کادر بگیرید.')));
   }, 'scan'); stop(); return found || null;
 }
@@ -84,7 +84,7 @@ export function panels(parts, open, show) {
   const title = i => $('h2', parts[i]).textContent, s = S.settings; crumb(open ? title(open) : ''); if (open) { $('h2', parts[open]).hidden = true; return [parts[open]]; }
   const row = (ic, t, d, f) => h('button', { class: 'way', onclick: f }, icon(ic), h('span', {}, h('b', {}, t), d && h('small', {}, d)), icon('chev')), part = (i, ic, d) => row(ic, title(i), d, () => show(i));
   return [parts[0],
-    h('div', { class: 'group' }, part(1, 'plug', s.mode === 'tun' ? 'VPN' + T(', ', '، ') + appsText() : T('Port only', 'فقط پورت')), row('routing', T('Routing', 'مسیریابی'), { global: T('Everything goes through the server', 'همه‌چیز از سرور رد می‌شود'), country: T('Direct inside ', 'مستقیم برای ') + country(s.country.toUpperCase()), custom: T('My rules', 'قانون‌های من') }[s.routing], () => go('routing')), part(2, 'shield', [s.fragment && T('Split packets', 'بسته‌های تکه‌تکه'), s.mux && 'mux'].filter(Boolean).join(T(', ', '، ')) || T('Off', 'خاموش'))),
+    h('div', { class: 'group' }, part(1, 'plug', s.mode === 'tun' ? 'VPN' + T(', ', '، ') + appsText() : T('Port only', 'فقط پورت')), row('routing', T('Routing', 'مسیریابی'), routes()[s.routing], () => go('routing')), part(2, 'shield', [s.fragment && T('Split packets', 'بسته‌های تکه‌تکه'), s.mux && 'mux'].filter(Boolean).join(T(', ', '، ')) || T('Off', 'خاموش'))),
     h('div', { class: 'group' }, part(3, 'moon', T('Automatic start, battery, notifications', 'شروع خودکار، باتری، اعلان‌ها')), part(4, 'subs', s.subHours ? T(`Updated every ${s.subHours} hours`, `به‌روزرسانی هر ${s.subHours} ساعت`) : T('Updated by hand', 'به‌روزرسانی دستی')), part(5, 'box', T('Backup, lists, total traffic', 'پشتیبان، فهرست‌ها، کل مصرف')), row('activity', T('Activity', 'گزارش'), T('Opened addresses and messages of the cores', 'آدرس‌های بازشده و پیام‌های هسته‌ها'), () => go('activity'))),
     h('div', { class: 'group' }, part(6, 'info', S.update ? T(`Version ${S.update.version} is ready`, `نسخه‌ی ${S.update.version} آماده است`) : T('Updates and licences', 'به‌روزرسانی و مجوزها')))];
 }

@@ -1,16 +1,14 @@
 // Home on the phone: the planet inside its dial, one round button, and a drawer with the server.
-import { S, T, h, icon, call, run, size, bytes, span, ccOf, nameOf, kindOf, country, menu, dialog, tr, $ } from './core.js';
+import { S, T, h, icon, call, run, size, bytes, span, ccOf, nameOf, kindOf, country, menu, dialog, tr, buzz, $ } from './core.js';
 import { Globe } from './globe.js';
-import { flag, pingEl, appsText } from './home.js';
+import { flag, pingEl, appsText, routes } from './home.js';
 import { addDialog, importText } from './forms.js';
 import { groupsOf, groupHead, isOpen } from './groups.js';
 import { go } from './app.js';
 import { apps, scanAdd } from './phone.js';
 
-const routes = () => ({ global: T('Everything through the server', 'همه‌چیز از سرور'), country: T('Direct inside ', 'مستقیم برای ') + country(S.settings.country.toUpperCase()), custom: T('My rules', 'قانون‌های من') });
 const routeShort = () => ({ global: T('All traffic', 'همه از سرور'), country: T(`${S.settings.country.toUpperCase()} direct`, country(S.settings.country.toUpperCase()) + ' مستقیم'), custom: T('My rules', 'قانون‌های من') })[S.settings.routing];
 const cur = () => S.servers.find(s => s.id === (S.state.state !== 'off' ? S.state.server : S.selected)) || S.servers[0];
-const buzz = ms => navigator.userActivation?.hasBeenActive && navigator.vibrate?.(ms);
 const wide = () => matchMedia('(min-width: 700px), (min-width: 520px) and (max-height: 500px)').matches;
 
 /** The servers to choose from, the fastest first. `done` runs after a choice. */
