@@ -26,7 +26,9 @@ To install without a window: `EXray-Setup-x.y.z.exe /S`, with an optional `"/D=D
 
 Android 7 or newer, with a System WebView from 2023 or later (it is updated in the app store). The app is not in a store, so it looks for new versions here and offers to install them.
 
-<p><img src="docs/phone-home.png" width="250" alt="The phone, connected"> <img src="docs/phone-servers.png" width="250" alt="The server list on the phone"> <img src="docs/phone-fa.png" width="250" alt="The phone in Persian"></p>
+<p><img src="docs/phone-home.png" width="250" alt="The phone, connected"> <img src="docs/phone-servers.png" width="250" alt="Choosing a server without leaving the home page"> <img src="docs/phone-fa.png" width="250" alt="The phone in Persian, light"></p>
+
+The round button connects and disconnects. Tap the server below it, or pull it up, to choose another one. The marks around the planet are the traffic of the last two minutes.
 
 ## What it does
 

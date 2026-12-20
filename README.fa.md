@@ -34,6 +34,8 @@
 
 <p><img src="docs/phone-fa.png" width="250" alt="صفحه‌ی اصلی گوشی"> <img src="docs/phone-servers-fa.png" width="250" alt="فهرست سرورها روی گوشی"></p>
 
+دکمه‌ی گرد وصل و قطع می‌کند. برای عوض کردن سرور، روی سرور پایین صفحه بزنید یا آن را بالا بکشید. خط‌های دور کره ترافیک دو دقیقه‌ی آخر را نشان می‌دهند.
+
 ## امکانات
 
 - **پروتکل‌ها:** VLESS، VMess، Trojan، Shadowsocks، Hysteria، Hysteria2، TUIC، AnyTLS، WireGuard، SOCKS و HTTP
