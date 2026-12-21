@@ -70,9 +70,10 @@ jobs:
         env:
           KEY: ${{ secrets.EXRAY_KEYSTORE_B64 }}
           EXRAY_KEYPASS: ${{ secrets.EXRAY_KEYPASS }}
+          RELEASE: ${{ contains(github.event.head_commit.message, '[release]') }}
         run: |
           set -eo pipefail; v="$(cat VERSION)"; mkdir -p out; dotnet workload install android 2>&1 | tail -2
-          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > "$RUNNER_TEMP/exray.keystore"; export EXRAY_KEYSTORE="$RUNNER_TEMP/exray.keystore"; elif [ "$GITHUB_REF_TYPE" = tag ]; then echo "No signing key"; exit 1; else unset EXRAY_KEYPASS; fi
+          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > "$RUNNER_TEMP/exray.keystore"; export EXRAY_KEYSTORE="$RUNNER_TEMP/exray.keystore"; elif [ "$GITHUB_REF_TYPE" = tag ] || [ "$RELEASE" = true ]; then echo "No signing key"; exit 1; else unset EXRAY_KEYPASS; fi
           for r in arm64:arm64 x64:x64 arm:arm32; do
             dotnet publish android -c Release -r "android-${r%%:*}" -o "pub/${r%%:*}" --nologo -v minimal; cp "pub/${r%%:*}"/*-Signed.apk "out/EXray-Android-$v-${r##*:}.apk"
           done
@@ -186,7 +187,7 @@ jobs:
           path: out/linux-shots
           if-no-files-found: ignore
   release:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]'))
     needs: [build, android, phone, linux, linux-desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -209,6 +210,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v="$(cat VERSION)"; [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "VERSION is $v but the tag is $GITHUB_REF_NAME"; exit 1; }
+          v="$(cat VERSION)"; tag="v$v"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then [ "$tag" = "$GITHUB_REF_NAME" ] || { echo "VERSION is $v but the tag is $GITHUB_REF_NAME"; exit 1; }; fi
           cd out; sha256sum "EXray-Setup-$v.exe" "EXray-Android-$v"-*.apk "EXray-Linux-$v"-*.tar.gz > SHA256SUMS.txt; cat SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" "EXray-Setup-$v.exe" "EXray-Android-$v"-*.apk "EXray-Linux-$v"-*.tar.gz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "EXray $v" --notes-file ../CHANGELOG.md --verify-tag
+          gh release create "$tag" "EXray-Setup-$v.exe" "EXray-Android-$v"-*.apk "EXray-Linux-$v"-*.tar.gz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "EXray $v" --notes-file ../CHANGELOG.md --target "$GITHUB_SHA"
