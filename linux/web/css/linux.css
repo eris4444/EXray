@@ -1,0 +1,8 @@
+/* EXray on Linux: the letters of the phone version, because Bahnschrift and Segoe UI are Windows fonts. */
+@font-face { font-family: Barlow; src: url(../fonts/barlow-400.woff) format('woff'); font-weight: 400; }
+@font-face { font-family: Barlow; src: url(../fonts/barlow-500.woff) format('woff'); font-weight: 500; }
+@font-face { font-family: Barlow; src: url(../fonts/barlow-600.woff) format('woff'); font-weight: 600 700; }
+:root { --font: Flags, Barlow, Vazirmatn, 'Noto Sans', 'DejaVu Sans', sans-serif; }
+/* GTK draws no title bar: the page's own bar is the window's handle, so it must not be selected while dragging */
+#bar { -webkit-user-select: none; user-select: none; }
+textarea.code, pre { font-family: 'Cascadia Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace; }

@@ -1,3 +1,19 @@
+## EXray 1.4.0
+
+**EXray for Linux.** The same engine, protocols, subscriptions and interface as on Windows, in a GTK window.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/eris4444/EXray/main/install.sh | bash
+```
+
+- One line installs or updates it: the newest release for x64 or ARM64, checked against its SHA-256, with the system libraries it needs (apt, dnf, pacman or zypper)
+- System proxy for GNOME, KDE and their relatives, put back when you disconnect or quit, and after a crash
+- Full tunnel (TUN) for every program, without running EXray as root: only sing-box gets the right to create a network card
+- Local port, tray menu, notifications, start with the desktop, `exray://` links, QR codes from the screen (X11) or a picture (Wayland)
+- Ubuntu 22.04 and newer and similar systems, WebKitGTK 4.1 or 4.0
+
+Also: the activity list finds the program behind each connection on Linux, and IPv4 addresses written as IPv6 (`::ffff:1.2.3.4`) are treated the same on every system.
+
 ## EXray 1.3.0
 
 **A new look for the Android app**, made to be used with one thumb.

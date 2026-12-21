@@ -18,6 +18,8 @@ namespace EXray.Sys
     public sealed class Paths
     {
         public string App, Core, Data, Run, Xray, SingBox, Assets;
+        /// <summary>".exe" on Windows. Programs on Linux have no extension.</summary>
+        public static readonly string Ext = Path.DirectorySeparatorChar == '\\' ? ".exe" : "";
         /// <summary>Android: the cores are in the folder of native libraries and the lists are unpacked from the package.</summary>
         public Paths(string xray, string singBox, string lists, string data)
         {
@@ -25,7 +27,7 @@ namespace EXray.Sys
         }
         public Paths(string app, string data)
         {
-            App = app; Data = data; Core = Path.Combine(app, "core"); Run = Path.Combine(data, "run"); Xray = Path.Combine(Core, "xray.exe"); SingBox = Path.Combine(Core, "sing-box.exe");
+            App = app; Data = data; Core = Path.Combine(app, "core"); Run = Path.Combine(data, "run"); Xray = Path.Combine(Core, "xray" + Ext); SingBox = Path.Combine(Core, "sing-box" + Ext);
             Directory.CreateDirectory(Run); Pick();
         }
         void Pick()
@@ -121,7 +123,7 @@ namespace EXray.Sys
             {
                 using (TcpClient t = Dialer(s.addr))
                 {
-                    Task c = t.ConnectAsync(s.addr, s.port); if (await Task.WhenAny(c, Task.Delay(6000)).ConfigureAwait(false) != c) { Ignore(c); return ""; }
+                    Task c = t.ConnectAsync(Target(s.addr), s.port); if (await Task.WhenAny(c, Task.Delay(6000)).ConfigureAwait(false) != c) { Ignore(c); return ""; }
                     await c.ConfigureAwait(false); byte[] raw = null;
                     using (var ssl = new SslStream(t.GetStream(), false, (a, cert, b, e) => { raw = cert == null ? null : cert.GetRawCertData(); return true; }))
                     {
@@ -133,13 +135,16 @@ namespace EXray.Sys
                     using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(raw)).Replace("-", "").ToLowerInvariant();
                 }
             }
-            catch (SocketException) { return ""; } catch (IOException) { return ""; } catch (ArgumentException) { return ""; } catch (System.Security.Authentication.AuthenticationException) { return ""; } catch (ObjectDisposedException) { return ""; }
+            catch (SocketException) { return ""; } catch (NotSupportedException) { return ""; } catch (IOException) { return ""; } catch (ArgumentException) { return ""; } catch (System.Security.Authentication.AuthenticationException) { return ""; } catch (ObjectDisposedException) { return ""; }
         }
         /// <summary>The plain constructor makes an IPv4 socket, which cannot reach a server given by an IPv6 address.</summary>
+        /// <summary>An IPv4 address written as IPv6 (::ffff:a.b.c.d) is dialled as IPv4, which also works on systems without IPv6.</summary>
+        static string Target(string host) { IPAddress ip; return IPAddress.TryParse(host.Trim('[', ']'), out ip) && ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4().ToString() : host; }
         static TcpClient Dialer(string host)
         {
+            host = Target(host);
             IPAddress ip; if (!IPAddress.TryParse(host.Trim('[', ']'), out ip) || ip.AddressFamily != AddressFamily.InterNetworkV6) return new TcpClient();
-            var c = new TcpClient(AddressFamily.InterNetworkV6); c.Client.DualMode = true; return c;
+            try { var c = new TcpClient(AddressFamily.InterNetworkV6); c.Client.DualMode = true; return c; } catch (SocketException) { return new TcpClient(); } // a system without IPv6
         }
         static void Ignore(Task t) { t.ContinueWith(x => { var _ = x.Exception; }, TaskContinuationOptions.OnlyOnFaulted); }
 
@@ -222,8 +227,8 @@ namespace EXray.Sys
             using (TcpClient t = Dialer(s.addr))
             {
                 var sw = Stopwatch.StartNew(); Task c;
-                try { c = t.ConnectAsync(s.addr, s.port); if (await Task.WhenAny(c, Task.Delay(4000, ct)).ConfigureAwait(false) != c) { Ignore(c); ct.ThrowIfCancellationRequested(); return -1; } await c.ConfigureAwait(false); return Math.Max(1, (int)sw.ElapsedMilliseconds); }
-                catch (SocketException) { return -1; } catch (ArgumentException) { return -1; } catch (ObjectDisposedException) { return -1; }
+                try { c = t.ConnectAsync(Target(s.addr), s.port); if (await Task.WhenAny(c, Task.Delay(4000, ct)).ConfigureAwait(false) != c) { Ignore(c); ct.ThrowIfCancellationRequested(); return -1; } await c.ConfigureAwait(false); return Math.Max(1, (int)sw.ElapsedMilliseconds); }
+                catch (SocketException) { return -1; } catch (NotSupportedException) { return -1; } catch (ArgumentException) { return -1; } catch (ObjectDisposedException) { return -1; }
             }
         }
 

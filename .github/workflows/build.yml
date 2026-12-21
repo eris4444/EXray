@@ -122,9 +122,72 @@ jobs:
           name: phone-${{ matrix.api }}
           path: out/phone
           if-no-files-found: ignore
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        with:
+          path: linux/deps/download
+          key: linux-${{ hashFiles('linux/get-deps.sh') }}
+      - name: Get the pinned cores
+        run: linux/get-deps.sh x64 arm64
+      - name: Unit and end-to-end tests
+        run: dotnet run -c Release --project linux/tests -- all "$PWD/linux/deps/x64"
+      - name: Build the packages
+        run: |
+          linux/package.sh x64 arm64
+          for f in out/EXray-Linux-*.tar.gz; do tar -tzf "$f" | head -3; done; ls -la out/*.tar.gz
+          bash -n install.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EXray-Linux
+          path: out/EXray-Linux-*.tar.gz
+  linux-desktop:
+    needs: linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x64 }                # the installer brings in WebKitGTK 4.1 and the rest
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+          - { os: ubuntu-22.04, arch: x64, webkit: '4.0' } # the older WebKitGTK API, installed beforehand
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: EXray-Linux
+          path: out
+      - name: A desktop session to run in
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb dbus dbus-x11 dconf-gsettings-backend dconf-service gsettings-desktop-schemas imagemagick curl iproute2 >/dev/null
+          if [ "${{ matrix.webkit }}" = 4.0 ]; then
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libwebkit2gtk-4.0-37 libgtk-3-0 libayatana-appindicator3-1 libcap2-bin libnotify-bin >/dev/null
+            sudo apt-get remove -y -qq libwebkit2gtk-4.1-0 >/dev/null 2>&1 || true; echo "INSTALL_ARGS=--no-deps" >> "$GITHUB_ENV"
+          fi
+          cd out && sha256sum EXray-Linux-*.tar.gz > SHA256SUMS.txt
+      - name: Install, drive the window, desktop proxy, TUN, update, uninstall
+        env:
+          CI: 1
+          INTERNET: 1
+          WEBKIT: ${{ matrix.webkit || '4.1' }}
+        run: xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- node tests/linux.mjs out/EXray-Linux-*-${{ matrix.arch }}.tar.gz out/linux-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-${{ matrix.os }}
+          path: out/linux-shots
+          if-no-files-found: ignore
   release:
     if: github.ref_type == 'tag'
-    needs: [build, android, phone]
+    needs: [build, android, phone, linux, linux-desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -138,10 +201,14 @@ jobs:
         with:
           name: EXray-Android
           path: out
+      - uses: actions/download-artifact@v4
+        with:
+          name: EXray-Linux
+          path: out
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="$(cat VERSION)"; [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "VERSION is $v but the tag is $GITHUB_REF_NAME"; exit 1; }
-          cd out; sha256sum "EXray-Setup-$v.exe" "EXray-Android-$v"-*.apk > SHA256SUMS.txt; cat SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" "EXray-Setup-$v.exe" "EXray-Android-$v"-*.apk SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "EXray $v" --notes-file ../CHANGELOG.md --verify-tag
+          cd out; sha256sum "EXray-Setup-$v.exe" "EXray-Android-$v"-*.apk "EXray-Linux-$v"-*.tar.gz > SHA256SUMS.txt; cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "EXray-Setup-$v.exe" "EXray-Android-$v"-*.apk "EXray-Linux-$v"-*.tar.gz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "EXray $v" --notes-file ../CHANGELOG.md --verify-tag

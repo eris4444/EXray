@@ -1,16 +1,18 @@
 // Connection to the host program, shared state and small DOM helpers.
-const host = window.chrome && window.chrome.webview, phone = window.exrayHost; let seq = 0; const waiting = new Map(), handlers = {};
+const host = window.chrome && window.chrome.webview, phone = window.exrayHost, gtk = !host && !phone && window.webkit?.messageHandlers?.exray; let seq = 0; const waiting = new Map(), handlers = {};
 
-export const S = { phone: !!phone, settings: {}, servers: [], subs: [], state: { state: 'off' }, traffic: null, log: [], activity: [], testing: null, updating: new Set(), version: '', fa: false, win: {}, update: null };
+export const S = { phone: !!phone, linux: !!gtk, settings: {}, servers: [], subs: [], state: { state: 'off' }, traffic: null, log: [], activity: [], testing: null, updating: new Set(), version: '', fa: false, win: {}, update: null };
 
-export function call(m, a = {}) { return new Promise((ok, no) => { const id = ++seq; waiting.set(id, [ok, no]); const t = JSON.stringify({ id, m, a }); phone ? phone.post(t) : host.postMessage(t); }); }
+export function call(m, a = {}) { return new Promise((ok, no) => { const id = ++seq; waiting.set(id, [ok, no]); const t = JSON.stringify({ id, m, a }); phone ? phone.post(t) : gtk ? gtk.postMessage(t) : host.postMessage(t); }); }
 export function on(ev, f) { (handlers[ev] ||= []).push(f); }
 export function emit(ev, d) { for (const f of handlers[ev] || []) f(d); }
 const take = d => { if (d.ev) return emit(d.ev, d.d); const w = waiting.get(d.id); if (!w) return; waiting.delete(d.id); d.e !== undefined ? w[1](new Error(d.e)) : w[0](d.r); };
-if (phone) window.exrayIn = take; else host.addEventListener('message', e => take(e.data));
+if (phone || gtk) window.exrayIn = take; else host.addEventListener('message', e => take(e.data));
 
 /** Both languages live side by side where the text is used. */
 export const T = (en, fa) => S.fa ? fa : en;
+/** The name of the computer's system, for texts the phone does not show. */
+export const OS = () => S.linux ? T('Linux', 'لینوکس') : T('Windows', 'ویندوز');
 
 export function h(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -50,7 +52,7 @@ export function kindOf(s) { const p = [s.proto === 'custom' ? 'JSON ' + (PROTO[s
 
 // ---------- messages of the host program ----------
 const FA = [
-  [/^Choose a server first/, 'اول یک سرور انتخاب کنید'], [/^The core stopped/, 'هسته از کار افتاد'], [/^The TUN adapter stopped/, 'کارت شبکه‌ی مجازی از کار افتاد'], [/^The core did not start in time/, 'هسته به‌موقع اجرا نشد'], [/^TUN mode needs your permission.*/, 'تونل کامل به اجازه‌ی شما نیاز دارد. در پنجره‌ی ویندوز Yes را بزنید یا از پراکسی سیستم استفاده کنید.'], [/^The TUN helper did not start/, 'بخش تونل کامل اجرا نشد'], [/^A program file is missing: (\S+)\. .*/, 'فایل $1 نیست. برای تعمیر، EXray را دوباره نصب کنید.'], [/^No free network ports are left/, 'پورت آزادی در ویندوز نمانده'],
+  [/^Choose a server first/, 'اول یک سرور انتخاب کنید'], [/^The core stopped/, 'هسته از کار افتاد'], [/^The TUN adapter stopped/, 'کارت شبکه‌ی مجازی از کار افتاد'], [/^The core did not start in time/, 'هسته به‌موقع اجرا نشد'], [/^TUN mode needs your permission.*/, 'تونل کامل به اجازه‌ی شما نیاز دارد. در پنجره‌ی ویندوز Yes را بزنید یا از پراکسی سیستم استفاده کنید.'], [/^The TUN helper did not start/, 'بخش تونل کامل اجرا نشد'], [/^A program file is missing: (\S+)\. .*/, 'فایل $1 نیست. برای تعمیر، EXray را دوباره نصب کنید.'], [/^No free network ports are left/, 'پورت آزادی نمانده'], [/^The full tunnel needs your permission.*/, 'تونل کامل به اجازه‌ی شما نیاز دارد. رمز خود را در پنجره‌ی سیستم وارد کنید یا از پراکسی سیستم استفاده کنید.'], [/^The full tunnel (is not allowed to|needs permission to) create a network card.*/, 'تونل کامل اجازه‌ی ساخت کارت شبکه ندارد. EXray را با دستور نصب دوباره نصب کنید.'], [/^This desktop has no proxy setting.*/, 'این میزکار تنظیم پراکسی ندارد. از تونل کامل استفاده کنید یا پورت محلی را در برنامه‌ها بزنید.'], [/^The desktop proxy setting could not be changed/, 'تنظیم پراکسی میزکار عوض نشد'],
   [/^The server does not know this subscription.*/, 'سرور این اشتراک را نمی‌شناسد (404)'], [/^The subscription is empty/, 'اشتراک خالی است'], [/^Could not reach the subscription server.*/, 'اتصال به سرور اشتراک برقرار نشد'],
   [/^The server answered with error (\d+)/, 'سرور اشتراک خطای $1 داد'], [/^This file is not an EXray backup/, 'این فایل پشتیبان EXray نیست'], [/^The release has no checksum.*/, 'این نسخه چک‌سام ندارد و خودکار نصب نمی‌شود'], [/^The download stalled/, 'دانلود متوقف شد'], [/^The downloaded file is damaged.*/, 'فایل دانلودشده خراب است'],
   [/^(The JSON is damaged|The (Shadowsocks|VMess) link is damaged|Invalid Base64 text)/, 'این لینک یا کانفیگ خراب است'], [/^No servers were found in this text/, 'در این متن سروری پیدا نشد'], [/^The (list is empty|configuration has no proxy servers?|Clash profile has no servers)/, 'در این کانفیگ سروری نیست'], [/^This JSON is not a server configuration/, 'این JSON کانفیگ سرور نیست'], [/^Unsupported (link type|server type|transport|Shadowsocks plugin) "(.*)"/, '«$2» پشتیبانی نمی‌شود'], [/^This is not a share link/, 'این لینک سرور نیست'], [/^(The link has no|A server has no) .*address/, 'آدرس سرور در لینک نیست'], [/^The link has no UUID/, 'لینک UUID ندارد'], [/^The link has no password/, 'لینک رمز ندارد'], [/^(Invalid port|A server has an invalid port).*/, 'پورت سرور نادرست است'], [/^The QUIC transport was removed.*/, 'انتقال QUIC از Xray حذف شده و پشتیبانی نمی‌شود'], [/^The WireGuard (link|file) needs.*/, 'کلیدهای WireGuard کامل نیست'], [/^This text is too long for a QR code/, 'این متن برای کد QR طولانی است'],

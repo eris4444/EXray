@@ -36,6 +36,20 @@ static class Tests
         Console.WriteLine(passed + " passed, " + failed + " failed"); return failed == 0 ? 0 : 1;
     }
 
+#if LINUX
+    // ---------- Linux: the program behind a local connection, for the activity list ----------
+    static void T_ProcessByPort()
+    {
+        var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); l.Start();
+        using (var c = new System.Net.Sockets.TcpClient())
+        {
+            c.Connect(IPAddress.Loopback, ((IPEndPoint)l.LocalEndpoint).Port); int port = ((IPEndPoint)c.Client.LocalEndPoint).Port; string me = File.ReadAllText("/proc/self/comm").Trim();
+            Eq("program behind a port", me, Net.ProcessByPort(port)); Thread.Sleep(300); Eq("asked again", me, Net.ProcessByPort(port));
+        }
+        l.Stop(); Check("SystemDns is a real server", Net.SystemDns() == "" || !Net.SystemDns().StartsWith("127."), Net.SystemDns());
+    }
+#endif
+
     // ---------- JSON ----------
     static void T_Json()
     {
@@ -291,14 +305,14 @@ static class E2E
     public static async Task Run(string coreDir, Action<string, bool, string> check)
     {
         core = Path.GetFullPath(coreDir); work = Path.Combine(Path.GetTempPath(), "exray-e2e-" + Process.GetCurrentProcess().Id); Directory.CreateDirectory(work);
-        var paths = new Paths(Path.GetDirectoryName(core), work); if (!File.Exists(paths.Xray)) { paths.Xray = Path.Combine(core, "xray.exe"); paths.SingBox = Path.Combine(core, "sing-box.exe"); paths.Assets = core; }
+        var paths = new Paths(Path.GetDirectoryName(core), work); if (!File.Exists(paths.Xray)) { paths.Xray = Path.Combine(core, "xray" + Paths.Ext); paths.SingBox = Path.Combine(core, "sing-box" + Paths.Ext); paths.Assets = core; }
         List<int> P = Net.FreePorts(45); int n = 0; Func<int> next = () => P[n++];
-        string pem = Cmd("sing-box.exe", "generate tls-keypair local.test --months 3"); int ci = pem.IndexOf("-----BEGIN CERT", StringComparison.Ordinal), ki = pem.IndexOf("-----BEGIN PRIVATE", StringComparison.Ordinal);
+        string pem = Cmd("sing-box" + Paths.Ext, "generate tls-keypair local.test --months 3"); int ci = pem.IndexOf("-----BEGIN CERT", StringComparison.Ordinal), ki = pem.IndexOf("-----BEGIN PRIVATE", StringComparison.Ordinal);
         string certF = Path.Combine(work, "c.pem"), keyF = Path.Combine(work, "k.pem"); File.WriteAllText(certF, pem.Substring(Math.Max(ci, 0), ci < ki ? ki - ci : pem.Length - ci)); File.WriteAllText(keyF, pem.Substring(ki, ki < ci ? ci - ki : pem.Length - ki));
         byte[] der = Convert.FromBase64String(string.Concat(File.ReadAllLines(certF).Where(x => !x.StartsWith("---")))); string pin; using (var sha = System.Security.Cryptography.SHA256.Create()) pin = BitConverter.ToString(sha.ComputeHash(der)).Replace("-", "").ToLowerInvariant();
-        string rk = Cmd("sing-box.exe", "generate reality-keypair"), rPriv = After(rk, "PrivateKey:"), rPub = After(rk, "PublicKey:");
-        string ve = Cmd("xray.exe", "vlessenc"), vDec = After(ve, "\"decryption\":"), vEnc = After(ve, "\"encryption\":");
-        string w1 = Cmd("sing-box.exe", "generate wg-keypair"), w2 = Cmd("sing-box.exe", "generate wg-keypair");
+        string rk = Cmd("sing-box" + Paths.Ext, "generate reality-keypair"), rPriv = After(rk, "PrivateKey:"), rPub = After(rk, "PublicKey:");
+        string ve = Cmd("xray" + Paths.Ext, "vlessenc"), vDec = After(ve, "\"decryption\":"), vEnc = After(ve, "\"encryption\":");
+        string w1 = Cmd("sing-box" + Paths.Ext, "generate wg-keypair"), w2 = Cmd("sing-box" + Paths.Ext, "generate wg-keypair");
         const string U = "b831381d-6324-4d53-ad4f-8cda48b30811", K22 = "YctPZ6U7xPPcU+gp3u+0tx/tRizJN9K8y+uKlW2qjlI=";
 
         // target page
@@ -422,11 +436,11 @@ static class E2E
                     finally { foreach (var p in procs) p.Dispose(); }
                     check("full " + routing + " " + s.name, ms > 0 && up > 0, err + " delay " + ms + " up " + up);
                 }
-            foreach (string how in new[] { "blocked", "refused by the configuration", "allowed" }) { string e = await Quic443(paths, work, list.First(x => x.name == "json bare vless ws"), how, web, core); check("quic " + how, e == "", e); }
+            foreach (string how in new[] { "blocked", "refused by the configuration", "allowed" }) { string e; try { e = await Quic443(paths, work, list.First(x => x.name == "json bare vless ws"), how, web, core); } catch (Exception x) { e = x.ToString(); } check("quic " + how, e == "", e); }
             check("tcp ping ipv6", await Tester.TcpPing(new Server { addr = "::ffff:127.0.0.1", port = wsp }, CancellationToken.None) > 0 || !System.Net.Sockets.Socket.OSSupportsIPv6, ""); check("tcp ping", await Tester.TcpPing(new Server { addr = "127.0.0.1", port = wsp }, CancellationToken.None) > 0, "");
             // what the TUN helper will be given
             string tf = Path.Combine(work, "tun.json"); var ts = new Settings { routing = "country", remoteDns = "https://dns.google/dns-query" }; ts.rules.Add(new Rule { process = "steam.exe", outbound = "direct", ports = "27015-27030" }); ts.rules.Add(new Rule { process = "ads", outbound = "block" });
-            File.WriteAllText(tf, Json.Write(SingBoxConfig.Tun(ts, new RunContext { MixedPort = 20808, SystemDns = "192.168.1.1" }, new[] { paths.Xray, paths.SingBox }), true)); string chk = Cmd("sing-box.exe", "check -c \"" + tf + "\""); check("tun config", chk.Trim() == "", chk);
+            File.WriteAllText(tf, Json.Write(SingBoxConfig.Tun(ts, new RunContext { MixedPort = 20808, SystemDns = "192.168.1.1" }, new[] { paths.Xray, paths.SingBox }), true)); string chk = Cmd("sing-box" + Paths.Ext, "check -c \"" + tf + "\""); check("tun config", chk.Trim() == "", chk);
             // a phone: its DNS questions arrive as UDP packets to an address nobody has, and the "dns" section answers them
             var ns = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); ns.Start(); int nsPort = ((IPEndPoint)ns.LocalEndpoint).Port; var nameServer = NameServer(ns);
             foreach (Server s in list.Where(x => x.name == "vless raw" || x.name == "tuic" || x.name == "custom json" || x.name == "json bare vless ws" || x.name == "json bare vless xhttp"))

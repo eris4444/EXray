@@ -2,7 +2,7 @@
 
 # EXray
 
-A proxy client for Windows and Android that takes any server link you have and gets out of the way.
+A proxy client for Windows, Android and Linux that takes any server link you have and gets out of the way.
 
 **[فارسی](README.fa.md)** | [Download](https://github.com/eris4444/EXray/releases/latest) | [Changes](CHANGELOG.md)
 
@@ -30,6 +30,22 @@ Android 7 or newer, with a System WebView from 2023 or later (it is updated in t
 
 The round button connects and disconnects. Tap the server below it, or pull it up, to choose another one. The marks around the planet are the traffic of the last two minutes.
 
+## Install on Linux
+
+One line in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/eris4444/EXray/main/install.sh | bash
+```
+
+It downloads the newest release for your processor (`x64` or `arm64`), checks it against the published SHA-256, installs the few system libraries it uses (GTK 3, WebKitGTK, the tray indicator), and puts EXray in `/opt/exray` with an entry in the app menu. It asks for your password once, for `sudo`. Run the same line again to update; EXray also offers new versions itself.
+
+x86-64 or ARM64, with WebKitGTK 2.40 or newer. Tested on Ubuntu 22.04 and 24.04; the installer also knows the package names of Debian 12+, Linux Mint 21+, Fedora, openSUSE and Arch. The system proxy works with GNOME, KDE and the desktops built on them (Cinnamon, Budgie, MATE, Pantheon); the full tunnel and the local port work everywhere.
+
+- Without the script: download `EXray-Linux-x.y.z-x64.tar.gz` from the [latest release](https://github.com/eris4444/EXray/releases/latest), unpack it and run `./install.sh` inside, or just `./exray` (a copy that is not installed needs `sudo setcap cap_net_admin,cap_net_raw,cap_net_bind_service+ep core/sing-box` for the full tunnel, or it asks for the password when the tunnel starts).
+- A given version: `curl -fsSL https://raw.githubusercontent.com/eris4444/EXray/main/install.sh | bash -s -- --version 1.4.0`
+- To remove it: `curl -fsSL https://raw.githubusercontent.com/eris4444/EXray/main/install.sh | bash -s -- --uninstall` (your servers stay in `~/.local/share/EXray`).
+
 ## What it does
 
 | | |
@@ -37,7 +53,7 @@ The round button connects and disconnects. Tap the server below it, or pull it u
 | Protocols | VLESS, VMess, Trojan, Shadowsocks (with 2022 ciphers, obfs and v2ray-plugin), Hysteria, Hysteria2, TUIC v5, AnyTLS, WireGuard, SOCKS, HTTP |
 | Transports | TCP, WebSocket, gRPC, XHTTP, HTTPUpgrade, mKCP; TLS, REALITY, ECH, XTLS Vision |
 | Import | Share links, subscriptions, Base64 lists, Clash and Clash Meta YAML, sing-box JSON, Xray JSON, SIP008, WireGuard files, QR codes on the screen, drag and drop, `exray://` links |
-| Modes | Windows: system proxy, full tunnel (TUN) for every program, or only a local SOCKS5 and HTTP port. Android: VPN for all apps, only some, or all but some; or only the local port |
+| Modes | Windows and Linux: system proxy, full tunnel (TUN) for every program, or only a local SOCKS5 and HTTP port. Android: VPN for all apps, only some, or all but some; or only the local port |
 | Routing | Everything, home country direct, or your own rules by site, address, port and program; advertising blocking; QUIC is off by default, because many servers pass it only in part |
 | Tests | Real delay through each server over a kept-alive connection, TCP ping, download speed, connect to the fastest, automatic change when a server stops answering |
 | Without TLS | VLESS and Trojan without TLS, also inside JSON configurations: what current Xray versions refuse runs through sing-box or a local relay |
@@ -52,10 +68,11 @@ Two cores work together. Xray handles routing, statistics and most protocols. si
 ## Good to know
 
 - **Full tunnel** asks for administrator permission once per start, because Windows requires it to add a network card. The rest of EXray always runs without extra rights.
-- **Your Windows proxy is put back.** EXray saves the setting it found and restores it when you disconnect or quit, and at the next start if the computer lost power.
+- **Your Windows proxy is put back.** EXray saves the setting it found and restores it when you disconnect or quit, and at the next start if the computer lost power. The same goes for the proxy setting of GNOME and KDE on Linux.
+- **On Linux the full tunnel** needs no password: the installer gives `sing-box`, and only it, the right to create a network card (`setcap`). EXray itself runs as you.
 - **Nothing is collected.** EXray contacts your servers and subscriptions, the test addresses you can change in Settings, Cloudflare's trace page for the exit address, and GitHub for updates (which you can turn off).
 - **The Android app asks for** the list of installed apps (to choose which ones use the tunnel), the camera (only when you scan), notifications, and to be left out of battery saving. Nothing of that leaves the phone.
-- Servers and settings are in `%APPDATA%\EXray`. Passwords in there are not encrypted, so treat backups as private. To carry EXray on a USB stick, put an empty `portable.txt` beside `EXray.exe`.
+- Servers and settings are in `%APPDATA%\EXray` (Linux: `~/.local/share/EXray`). Passwords in there are not encrypted, so treat backups as private. To carry EXray on a USB stick, put an empty `portable.txt` beside `EXray.exe`.
 
 ## Build it yourself
 
@@ -74,9 +91,17 @@ python3 android/get-deps.py arm64-v8a
 dotnet publish android -c Release -r android-arm64
 ```
 
-The tests start a real server for every protocol and transport, and send traffic through it. GitHub Actions also installs the finished setup, drives the real window, checks the Windows proxy and the TUN card, and uninstalls it again. For Android it installs the package on emulators, drives the app, and checks that other programs come out of the VPN.
+Linux needs the .NET 10 SDK:
 
-The program is C# on .NET Framework 4.8, which is part of Windows, with a WebView2 interface in plain HTML, CSS and JavaScript (`web/`). The Android app (`android/`) shares its engine, protocols and interface.
+```sh
+linux/get-deps.sh x64                                   # pinned cores, checked by SHA-256
+dotnet run -c Release --project linux/tests -- all "$PWD/linux/deps/x64"
+linux/package.sh x64                                    # out/EXray-Linux-x.y.z-x64.tar.gz
+```
+
+The tests start a real server for every protocol and transport, and send traffic through it. GitHub Actions also installs the finished setup, drives the real window, checks the Windows proxy and the TUN card, and uninstalls it again. For Android it installs the package on emulators, drives the app, and checks that other programs come out of the VPN. For Linux it runs the one-line installer on Ubuntu 22.04 and 24.04 (x64 and ARM64), drives the window, checks the GNOME proxy setting and the TUN card, updates over the running program, and removes it.
+
+The program is C# on .NET Framework 4.8, which is part of Windows, with a WebView2 interface in plain HTML, CSS and JavaScript (`web/`). The Android app (`android/`) and the Linux program (`linux/`, GTK 3 with WebKitGTK, self-contained .NET 10) share its engine, protocols and interface.
 
 ## Licence
 

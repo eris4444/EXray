@@ -15,7 +15,35 @@ using System.Threading.Tasks;
 namespace EXray.Sys
 {
 #if ANDROID
-    static class KillJob { public static void Add(Process p) { } } // Android ends the children of an app together with it
+    static class KillJob { public static void Add(Process p) { } public static void Remove(Process p) { } } // Android ends the children of an app together with it
+#elif LINUX
+    /// <summary>
+    /// A small shell watches the app and stops the cores it started when the app is gone, even if it was killed, so a core can never be left running.
+    /// The list of cores is a file the shell reads at that moment.
+    /// </summary>
+    static class KillJob
+    {
+        static readonly object gate = new object(); static readonly HashSet<int> pids = new HashSet<int>(); static string list; static bool started;
+        public static void Add(Process p)
+        {
+            lock (gate)
+            {
+                try { pids.Add(p.Id); } catch (InvalidOperationException) { return; }
+                Write(); if (started) return; started = true;
+                string me = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture), f = "'" + list.Replace("'", "'\\''") + "'";
+                var i = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                i.ArgumentList.Add("-c"); i.ArgumentList.Add("while kill -0 " + me + " 2>/dev/null; do sleep 1; done; l=$(cat " + f + " 2>/dev/null); [ -n \"$l\" ] && kill $l 2>/dev/null; sleep 2; [ -n \"$l\" ] && kill -9 $l 2>/dev/null; rm -f " + f);
+                try { Process w = Process.Start(i); w.StandardInput.Close(); } catch (Win32Exception) { }
+            }
+        }
+        public static void Remove(Process p) { lock (gate) { try { if (pids.Remove(p.Id)) Write(); } catch (InvalidOperationException) { } } }
+        static void Write()
+        {
+            if (list == null) { string d = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"); if (string.IsNullOrEmpty(d) || !Directory.Exists(d)) d = Path.GetTempPath(); list = Path.Combine(d, "exray-cores-" + Environment.ProcessId + ".txt"); }
+            try { File.WriteAllText(list + ".tmp", string.Join(" ", pids)); File.Move(list + ".tmp", list, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+        [DllImport("libc", SetLastError = true)] public static extern int kill(int pid, int sig);
+    }
 #else
     /// <summary>Child processes in this job die with the app, even if the app is killed, so a core can never be left running.</summary>
     static class KillJob
@@ -31,6 +59,7 @@ namespace EXray.Sys
             return h;
         }
         public static void Add(Process p) { try { AssignProcessToJobObject(job, p.Handle); } catch (InvalidOperationException) { } catch (Win32Exception) { } }
+        public static void Remove(Process p) { }
 
         [StructLayout(LayoutKind.Sequential)] struct BASIC { public long PerProcess, PerJob; public uint LimitFlags; public UIntPtr Min, Max; public uint Active; public UIntPtr Affinity; public uint Priority, Scheduling; }
         [StructLayout(LayoutKind.Sequential)] struct IO { public ulong a, b, c, d, e, f; }
@@ -63,7 +92,7 @@ namespace EXray.Sys
             foreach (string k in new[] { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy" }) i.EnvironmentVariables.Remove(k);
             c.p.EnableRaisingEvents = true;
             c.p.OutputDataReceived += (s, e) => c.OnLine(e.Data); c.p.ErrorDataReceived += (s, e) => c.OnLine(e.Data);
-            c.p.Exited += (s, e) => { if (!c.stopping && c.Exited != null) c.Exited(); };
+            c.p.Exited += (s, e) => { KillJob.Remove(c.p); if (!c.stopping && c.Exited != null) c.Exited(); };
             c.p.Start(); c.started = true; KillJob.Add(c.p);
             c.p.BeginOutputReadLine(); c.p.BeginErrorReadLine();
             return c;
@@ -102,7 +131,17 @@ namespace EXray.Sys
         public void Dispose()
         {
             stopping = true;
-            try { if (started && !p.HasExited) { p.Kill(); p.WaitForExit(3000); } } catch (InvalidOperationException) { } catch (Win32Exception) { }
+            try
+            {
+#if LINUX
+                // sing-box takes its routes away only when it is asked to stop, not when it is killed
+                if (started && !p.HasExited) { KillJob.kill(p.Id, 15); if (!p.WaitForExit(4000)) { p.Kill(); p.WaitForExit(3000); } }
+                if (started) KillJob.Remove(p);
+#else
+                if (started && !p.HasExited) { p.Kill(); p.WaitForExit(3000); }
+#endif
+            }
+            catch (InvalidOperationException) { } catch (Win32Exception) { }
             p.Dispose();
         }
     }
@@ -144,7 +183,8 @@ namespace EXray.Sys
             HashSet<int> used = Busy(); var r = new List<int>();
             for (int tries = 0; tries < 20000 && r.Count < count; tries++)
             {
-                int p = 21000 + (int)((uint)Interlocked.Increment(ref cursor) % 26000);
+                // Steps of two: the port after each one stays free for the sharing port, which Linux does not let share a number with a loopback port.
+                int p = 21000 + (int)((uint)Interlocked.Add(ref cursor, 2) % 26000);
                 if (!used.Contains(p) && !r.Contains(p) && CanBind(p)) r.Add(p);
             }
             if (r.Count < count) throw new CoreException("No free network ports are left");
@@ -172,10 +212,28 @@ namespace EXray.Sys
                 if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback || n.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
                 string d = (n.Description + " " + n.Name).ToLowerInvariant();
                 if (d.Contains("tun") || d.Contains("tap-") || d.Contains("wireguard") || d.Contains("vmware") || d.Contains("virtualbox") || d.Contains("hyper-v") || d.Contains("wintun")) continue;
+#if LINUX
+                string nm = n.Name.ToLowerInvariant();
+                if (nm == "exray" || new[] { "docker", "br-", "veth", "virbr", "vboxnet", "vmnet", "wg", "tailscale", "zt", "lxc", "lxd", "podman", "cni", "flannel", "kube" }.Any(x => nm.StartsWith(x, StringComparison.Ordinal))) continue;
+#endif
                 if (n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any))) return n;
             }
             return null;
         }
+#if LINUX
+        /// <summary>IPv4 DNS server of the real network. With systemd-resolved, /etc/resolv.conf names only the local stub, which would send the questions into the tunnel.</summary>
+        public static string SystemDns()
+        {
+            foreach (string f in new[] { "/run/systemd/resolve/resolv.conf", "/run/NetworkManager/no-stub-resolv.conf", "/etc/resolv.conf" })
+                try
+                {
+                    if (!File.Exists(f)) continue;
+                    foreach (string l in File.ReadAllLines(f)) { string[] p = l.Trim().Split((char[])null, StringSplitOptions.RemoveEmptyEntries); IPAddress a; if (p.Length >= 2 && p[0] == "nameserver" && IPAddress.TryParse(p[1], out a) && a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a) && !p[1].StartsWith("172.19.0.")) return a.ToString(); }
+                }
+                catch (IOException) { } catch (UnauthorizedAccessException) { }
+            return "";
+        }
+#else
         /// <summary>IPv4 DNS server of the real network adapter.</summary>
         public static string SystemDns()
         {
@@ -186,6 +244,7 @@ namespace EXray.Sys
             }
             catch (NetworkInformationException) { return ""; }
         }
+#endif
         public static string LanAddress()
         {
             try
@@ -200,6 +259,61 @@ namespace EXray.Sys
             try { return NetworkInterface.GetAllNetworkInterfaces().Any(x => x.Name == name && x.OperationalStatus == OperationalStatus.Up); } catch (NetworkInformationException) { return false; }
         }
 
+#if LINUX
+        // ---------- which program owns a local TCP port: /proc/net/tcp gives the socket, the fd folders of the user's programs give its owner ----------
+        static Dictionary<int, long> sockets = new Dictionary<int, long>(); static Dictionary<long, string> inodes = new Dictionary<long, string>(); static long readAt = -1000;
+        public static string ProcessByPort(int port)
+        {
+            lock (names)
+            {
+                long ino; long now = Environment.TickCount64;
+                if (!sockets.TryGetValue(port, out ino) || !inodes.ContainsKey(ino))
+                {
+                    if (missed.Contains(port) && now - readAt < 3000) return ""; // a program of another user, which cannot be looked into
+                    // Called on the thread that reads a core's output, so it may wait: one reading of /proc then answers every connection opened before it.
+                    if (now - readAt < 100) Thread.Sleep((int)(100 - (now - readAt))); readAt = Environment.TickCount64; sockets = ReadSockets(); inodes = new Dictionary<long, string>(); missed.Clear();
+                    if (!sockets.TryGetValue(port, out ino)) { missed.Add(port); return ""; } ReadOwners();
+                }
+                string n; if (inodes.TryGetValue(ino, out n)) return n; missed.Add(port); return "";
+            }
+        }
+        static readonly HashSet<int> missed = new HashSet<int>();
+        static readonly Dictionary<int, string> names = new Dictionary<int, string>();
+        static Dictionary<int, long> ReadSockets()
+        {
+            var r = new Dictionary<int, long>();
+            foreach (string f in new[] { "/proc/net/tcp", "/proc/net/tcp6" })
+                try
+                {
+                    foreach (string l in File.ReadLines(f).Skip(1))
+                    {
+                        string[] p = l.Split((char[])null, StringSplitOptions.RemoveEmptyEntries); if (p.Length < 10) continue; string local = p[1]; int c = local.LastIndexOf(':'); long ino;
+                        if (c > 0 && long.TryParse(p[9], out ino) && ino != 0) r[Convert.ToInt32(local.Substring(c + 1), 16)] = ino;
+                    }
+                }
+                catch (IOException) { } catch (UnauthorizedAccessException) { }
+            return r;
+        }
+        static void ReadOwners()
+        {
+            foreach (string d in Directory.EnumerateDirectories("/proc"))
+            {
+                int pid; if (!int.TryParse(Path.GetFileName(d), out pid)) continue;
+                try
+                {
+                    string name = null;
+                    foreach (string fd in Directory.EnumerateFileSystemEntries(Path.Combine(d, "fd")))
+                    {
+                        string t; try { t = new FileInfo(fd).LinkTarget; } catch (IOException) { continue; } catch (UnauthorizedAccessException) { continue; }
+                        if (t == null || !t.StartsWith("socket:[", StringComparison.Ordinal)) continue; long ino; if (!long.TryParse(t.Substring(8, t.Length - 9), out ino)) continue;
+                        if (name == null) { try { name = File.ReadAllText(Path.Combine(d, "comm")).Trim(); } catch (IOException) { name = ""; } }
+                        inodes[ino] = name;
+                    }
+                }
+                catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+#else
         // ---------- which program owns a local TCP port ----------
         [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr t, ref int size, bool order, int af, int cls, uint r);
         static Dictionary<int, int> owners = new Dictionary<int, int>(); static int ownersAt;
@@ -237,6 +351,7 @@ namespace EXray.Sys
             }
             return r;
         }
+#endif
 #endif
     }
 }

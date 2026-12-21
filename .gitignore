@@ -2,3 +2,8 @@ out/
 cores/
 packages/
 .claude/
+linux/deps/
+linux/bin/
+linux/obj/
+linux/tests/bin/
+linux/tests/obj/

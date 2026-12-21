@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -186,7 +187,12 @@ namespace EXray.Core
             if (past.Count > 0) all.Add(new JObj { { "process_name", new JArr(past.Select(Exe)) }, { "invert", true } });
             return new JObj { { "type", "logical" }, { "mode", "and" }, { "rules", all }, { "action", "reject" }, { "no_drop", true } };
         }
-        static object Exe(string name) { return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name : name + ".exe"; }
+        /// <summary>Program names as the system shows them: with ".exe" on Windows, without on Linux (a rule from a Windows backup still works there).</summary>
+        static object Exe(string name)
+        {
+            bool exe = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase); if (Path.DirectorySeparatorChar == '/') return exe ? name.Substring(0, name.Length - 4) : name;
+            return exe ? name : name + ".exe";
+        }
 
         static void AddPorts(JObj o, string ports)
         {

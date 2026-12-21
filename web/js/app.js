@@ -46,13 +46,17 @@ async function dress() {
   const r = document.documentElement; r.dataset.os = 'android'; for (const s of document.styleSheets) for (const x of s.cssRules) if (x.selectorText?.includes(':hover')) x.selectorText = x.selectorText.replaceAll(':hover', ':active'); // a finger does not hover
   const l = h('link', { rel: 'stylesheet', href: 'css/phone.css' }), ready = new Promise(ok => l.onload = l.onerror = ok); document.head.append(l); [S.ext] = await Promise.all([import('./phone.js'), ready]); PAGES.home = S.ext.home;
 }
+/** Linux has neither Bahnschrift nor Segoe UI: the same letters as the phone (linux/web). */
+function desk() {
+  document.documentElement.dataset.os = 'linux'; const l = h('link', { rel: 'stylesheet', href: 'css/linux.css' }); document.head.append(l); return new Promise(ok => l.onload = l.onerror = ok);
+}
 /** The back button of the phone. Returns false when there is nothing left to close. */
 window.exrayBack = () => {
   const v = $('.veil'), d = $$('dialog[open]').pop(); if (v) v.click(); else if (d) d.close(); else if (page?.back?.()) return true; else if (INNER.includes(name)) go(from); else if (name !== 'home') go('home'); else return false; return true;
 };
 
 async function load(first) {
-  if (first && S.phone) await dress(); const d = await call('init');
+  if (first && S.phone) await dress(); if (first && S.linux) await desk(); const d = await call('init');
   Object.assign(S, { version: d.version, fa: d.persian, settings: d.settings, servers: d.servers, subs: d.subs, state: d.state, traffic: d.traffic, log: d.log, win: d.window, dataDir: d.dataDir, lanIp: d.lanIp, update: d.update, selected: d.settings.selected });
   document.body.classList.toggle('maxed', S.win.max); look(); frame(); go(name);
   if (first && d.recovered) toast(T('The data file was damaged, so the last good copy was restored', 'فایل داده خراب بود؛ آخرین نسخه‌ی سالم برگردانده شد'), 'error');

@@ -118,7 +118,7 @@ namespace EXray.Core
         }
         public static bool IsPrivate(IPAddress ip)
         {
-            if (IPAddress.IsLoopback(ip)) return true;
+            if (!ip.IsIPv4MappedToIPv6 && IPAddress.IsLoopback(ip)) return true; // newer .NET also counts ::ffff:127.0.0.1, .NET Framework does not: the same answer everywhere
             byte[] b = ip.GetAddressBytes();
             if (b.Length == 4) return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] < 32) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254);
             return (b[0] & 0xfe) == 0xfc || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80);

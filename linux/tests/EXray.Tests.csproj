@@ -1,0 +1,23 @@
+<!-- The unit and end-to-end tests of ../../tests on Linux. dotnet run -c Release (in this folder), arguments: all ../deps/x64 -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>EXray.Tests</AssemblyName>
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../VERSION').Trim())</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <DefineConstants>$(DefineConstants);LINUX</DefineConstants>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CA1416;CA1422;CS0649;SYSLIB0014;SYSLIB0021;SYSLIB0023;CA2022</NoWarn>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\Core\*.cs" LinkBase="Core" />
+    <Compile Include="..\..\src\Sys\CoreProcess.cs;..\..\src\Sys\Tester.cs" LinkBase="Sys" />
+    <Compile Include="..\..\tests\Tests.cs" LinkBase="tests" />
+  </ItemGroup>
+</Project>
