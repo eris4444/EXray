@@ -1,0 +1,23 @@
+name: probe
+on:
+  push:
+    branches: [tun-ipv6]
+    paths: ['probe/**']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./tools/get-deps.ps1; node probe/probe.mjs cores/sing-box.exe
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -sSfL -o s.tgz https://github.com/SagerNet/sing-box/releases/download/v1.14.10/sing-box-1.14.10-linux-amd64.tar.gz; echo "735c69efe07748af75f29ab5cb6c75b233980cc8591cb8439b037e2d1d1d00ef  s.tgz" | sha256sum -c
+          mkdir -p s; tar -xzf s.tgz -C s --strip-components=1; sudo "$(which node)" probe/probe.mjs s/sing-box
