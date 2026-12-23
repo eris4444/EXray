@@ -1,3 +1,7 @@
+## EXray 1.4.1
+
+- Full tunnel on Windows and Linux: browsers with their own secure DNS (Firefox, and Chrome or Edge when it is turned on) could show "The connection was reset" (PR_CONNECT_RESET_ERROR) for Google, Wikipedia and others, while Telegram and the rest worked. With IPv6 off, EXray accepted IPv6 connections and then cut them; now it refuses them at once, and the browser takes IPv4
+
 ## EXray 1.4.0
 
 **EXray for Linux.** The same engine, protocols, subscriptions and interface as on Windows, in a GTK window.

@@ -43,7 +43,7 @@ It downloads the newest release for your processor (`x64` or `arm64`), checks it
 x86-64 or ARM64, with WebKitGTK 2.40 or newer. Tested on Ubuntu 22.04 and 24.04; the installer also knows the package names of Debian 12+, Linux Mint 21+, Fedora, openSUSE and Arch. The system proxy works with GNOME, KDE and the desktops built on them (Cinnamon, Budgie, MATE, Pantheon); the full tunnel and the local port work everywhere.
 
 - Without the script: download `EXray-Linux-x.y.z-x64.tar.gz` from the [latest release](https://github.com/eris4444/EXray/releases/latest), unpack it and run `./install.sh` inside, or just `./exray` (a copy that is not installed needs `sudo setcap cap_net_admin,cap_net_raw,cap_net_bind_service+ep core/sing-box` for the full tunnel, or it asks for the password when the tunnel starts).
-- A given version: `curl -fsSL https://raw.githubusercontent.com/eris4444/EXray/main/install.sh | bash -s -- --version 1.4.0`
+- A given version: `curl -fsSL https://raw.githubusercontent.com/eris4444/EXray/main/install.sh | bash -s -- --version 1.4.1`
 - To remove it: `curl -fsSL https://raw.githubusercontent.com/eris4444/EXray/main/install.sh | bash -s -- --uninstall` (your servers stay in `~/.local/share/EXray`).
 
 ## What it does

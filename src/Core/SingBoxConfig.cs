@@ -149,7 +149,6 @@ namespace EXray.Core
                 new JObj { { "type", "logical" }, { "mode", "or" }, { "rules", JArr.Of(new JObj { { "protocol", "dns" } }, new JObj { { "port", 53 } }) }, { "action", "hijack-dns" } }
             };
             if (set.bypassLan) rules.Add(new JObj { { "ip_is_private", true }, { "outbound", "direct" } });
-            if (!set.ipv6) rules.Add(new JObj { { "ip_version", 6 }, { "action", "reject" } });
             // Xray only sees sing-box as the sender, so rules for programs have to be decided here.
             if (set.routing != "global")
                 foreach (Rule r in set.rules.Where(x => x.enabled && x.outbound != "proxy"))
@@ -162,6 +161,7 @@ namespace EXray.Core
                     rules.Add(o);
                 }
             if (set.blockQuic) rules.Insert(1, NoQuic(set));
+            if (!set.ipv6) rules.Insert(1, NoIpv6(set));
             return new JObj
             {
                 { "log", Log("warning") },
@@ -188,6 +188,16 @@ namespace EXray.Core
             return new JObj { { "type", "logical" }, { "mode", "and" }, { "rules", all }, { "action", "reject" }, { "no_drop", true } };
         }
         /// <summary>Program names as the system shows them: with ".exe" on Windows, without on Linux (a rule from a Windows backup still works there).</summary>
+        /// <summary>
+        /// Refuses IPv6 before anything is read from the connection, so the program is told "refused" and takes the IPv4 address. Reading first means
+        /// accepting first: a browser that finds IPv6 addresses with its own secure DNS then keeps that connection and shows "The connection was reset".
+        /// Names (port 53) are answered further on, and the local network keeps IPv6.
+        /// </summary>
+        static JObj NoIpv6(Settings set)
+        {
+            var all = JArr.Of(new JObj { { "ip_version", 6 } }, new JObj { { "port", 53 }, { "invert", true } }); if (set.bypassLan) all.Add(new JObj { { "ip_is_private", true }, { "invert", true } });
+            return new JObj { { "type", "logical" }, { "mode", "and" }, { "rules", all }, { "action", "reject" }, { "no_drop", true } };
+        }
         static object Exe(string name)
         {
             bool exe = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase); if (Path.DirectorySeparatorChar == '/') return exe ? name.Substring(0, name.Length - 4) : name;

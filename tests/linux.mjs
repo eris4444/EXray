@@ -99,6 +99,8 @@ async function main() {
   const bare = () => curl('--noproxy', '*', TARGET);
   await p.ev(`call('settings',{mode:'tun'})`); s = await connect(0); ok('TUN connects', s === true, await p.ev('S.state')); ok('network card exists', card()); ok('the proxy setting stays off', gs('mode') === "'none'", gs('mode'));
   await p.ev('S.activity.length=0'); hits = 0; const code = await bare(); ok('a program without proxy settings works', code === '204' && hits > 0, code); ok('through the tunnel', await p.until(`S.activity.some(a=>a.net==='tcp'&&/1\\.2\\.3\\.4/.test(a.to))`, 5000), await p.ev('S.activity.slice(-3)'));
+  // IPv6 is off: refused, not accepted and then cut, or browsers that find IPv6 addresses themselves show "The connection was reset"
+  const six = await new Promise(r => { const c = net.connect(443, '2606:4700::6810:7c60', () => { r('accepted'); c.destroy(); }); c.on('error', e => r(e.code)); setTimeout(() => { r('silence'); c.destroy(); }, 8000); }); ok('IPv6 is refused at once', six !== 'accepted' && six !== 'silence', six);
   if (internet) { ok('real sites through the tunnel', await curl('--noproxy', '*', 'https://www.gstatic.com/generate_204') === '204'); ok('names resolve inside', sh('getent', 'hosts', 'www.cloudflare.com').length > 0); }
   await connect(1); ok('switching servers keeps the card', card() && await bare() === '204'); await p.ev(`call('disconnect')`); for (let i = 0; i < 20 && card(); i++) await sleep(250); ok('network card gone', !card()); ok('its routing rules are gone too', rules() === rules0, sh('ip', 'rule', 'list')); ok('no sing-box left', running(`${dir}/core/sing-box`) === 0);
   if (internet) ok('direct internet works again', await curl('https://www.gstatic.com/generate_204') === '204');

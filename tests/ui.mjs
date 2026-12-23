@@ -1,7 +1,7 @@
 // Installs EXray, drives its real window over the DevTools protocol, checks the Windows proxy and TUN, then removes it.
 // It changes this computer (installs, switches the proxy, adds a network card): meant for CI.
 //   node tests/ui.mjs out/EXray-Setup-x.y.z.exe <screenshot folder>
-import { execFileSync, spawn, spawnSync } from 'child_process'; import http from 'http'; import fs from 'fs'; import path from 'path';
+import { execFileSync, spawn, spawnSync } from 'child_process'; import http from 'http'; import net from 'net'; import fs from 'fs'; import path from 'path';
 if (!process.env.CI) { console.error('This test installs EXray and changes the Windows proxy. Set CI=1 to run it anyway.'); process.exit(2); }
 const setup = path.resolve(process.argv[2]), shots = path.resolve(process.argv[3] || 'out/shots'); fs.mkdirSync(shots, { recursive: true });
 const PORT = 9333, dir = path.join(process.env.LOCALAPPDATA, 'Programs', 'EXray'), exe = path.join(dir, 'EXray.exe'), data = path.join(process.env.APPDATA, 'EXray'), core = path.join(dir, 'core', 'xray.exe'), tmp = fs.mkdtempSync(path.join(process.env.TEMP, 'exray-test-'));
@@ -18,6 +18,19 @@ async function browser() {
   ws.onmessage = e => { const d = JSON.parse(e.data); if (d.id) { w.get(d.id)?.(d.result); w.delete(d.id); } else if (d.method === 'Network.responseReceived') { const r = d.params.response; if (r.protocol === 'h3' && !r.fromDiskCache && !r.fromPrefetchCache) { b.h3++; b.from[new URL(r.url).host + ' ' + r.remoteIPAddress + ':' + r.remotePort] = 1; } } else if (d.method === 'Page.domContentEventFired') shown?.(true); }; await send('Network.enable'); await send('Network.setCacheDisabled', { cacheDisabled: true }); await send('Page.enable');
   b.open = async url => { const t0 = Date.now(), l = new Promise(r => shown = r), r = await send('Page.navigate', { url }), done = r?.errorText || await Promise.race([l, sleep(30000)]); return b.last = { url, ms: Date.now() - t0, error: r?.errorText || (done ? '' : 'timeout') }; }; b.close = async () => { const gone = new Promise(r => c.on('exit', r)); send('Browser.close'); await Promise.race([gone, sleep(5000)]); c.kill(); await sleep(500); }; return b;
 }
+
+// Firefox that asks a DNS server of its own over HTTPS, so it also learns IPv6 addresses; returns [address, error, ms]
+async function firefox(urls) {
+  const exe = 'C:/Program Files/Mozilla Firefox/firefox.exe', port = 29017, dir = path.join(tmp, 'firefox'); if (!fs.existsSync(exe)) return null; fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'user.js'), Object.entries({ 'marionette.port': port, 'network.trr.mode': 2, 'network.trr.uri': 'https://1.1.1.1/dns-query', 'network.proxy.type': 0, 'browser.shell.checkDefaultBrowser': false, 'datareporting.policy.dataSubmissionEnabled': false, 'app.update.enabled': false }).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n'));
+  const f = spawn(exe, ['--headless', '--no-remote', '--marionette', '--profile', dir], { stdio: 'ignore' }); let c, buf = Buffer.alloc(0), n = 0; const w = new Map();
+  for (let i = 0; i < 100 && !c; i++) { await sleep(300); c = await new Promise(r => { const s = net.connect(port, '127.0.0.1', () => r(s)); s.on('error', () => r(null)); }); } if (!c) throw new Error('Firefox did not start');
+  c.on('data', d => { buf = Buffer.concat([buf, d]); for (; ;) { const i = buf.indexOf(58), l = +buf.subarray(0, Math.max(i, 0)); if (i < 0 || buf.length < i + 1 + l) return; const m = JSON.parse(buf.subarray(i + 1, i + 1 + l)); buf = buf.subarray(i + 1 + l); if (Array.isArray(m)) w.get(m[1])?.(m); } });
+  const send = (m, a = {}) => new Promise(r => { const id = ++n, s = JSON.stringify([0, id, m, a]); w.set(id, r); c.write(Buffer.byteLength(s) + ':' + s); }), out = []; await sleep(300); await send('WebDriver:NewSession', { capabilities: { alwaysMatch: { timeouts: { pageLoad: 25000 } } } });
+  for (const u of urls) { const t = Date.now(), r = await send('WebDriver:Navigate', { url: u }); out.push([u, r[2] ? r[2].message.slice(0, 90) : '', Date.now() - t]); } await Promise.race([send('Marionette:Quit', { flags: ['eForceQuit'] }), sleep(3000)]); f.kill(); return out;
+}
+/** What a program is told that connects to an address: accepted, or the error. */
+const knock = (host, port = 443) => new Promise(r => { const s = net.connect(port, host, () => { r('accepted'); s.destroy(); }); s.on('error', e => r(e.code)); setTimeout(() => { r('silence'); s.destroy(); }, 8000); });
 
 // ---------- servers to connect to ----------
 const U = 'b831381d-6324-4d53-ad4f-8cda48b30811', local = (port, protocol, settings, streamSettings) => ({ listen: '127.0.0.1', port, protocol, settings, streamSettings });
@@ -123,6 +136,9 @@ async function main() {
   const bare = () => curl('--noproxy', '*', ...test204), cards = () => ps(`@(Get-NetAdapter -Name EXray -ErrorAction SilentlyContinue).Count`);
   await p.ev(`call('settings',{mode:'tun'})`); await connect(0); const st = await p.ev('S.state'); ok('TUN connects', st.state === 'on' && st.ping > 0, st); ok('network card exists', cards() === '1'); await p.ev('S.activity.length=0'); const code = bare(); ok('a program without proxy settings works', code === '204', code); ok('through the tunnel', await p.until(`S.activity.some(a=>a.net==='tcp'&&a.out==='proxy')`, 4000), await p.ev(`S.activity`));
   ok('names resolve inside', ps(`@(Resolve-DnsName www.cloudflare.com -Type A -ErrorAction SilentlyContinue).Count -gt 0`) === 'True'); // no TLS in a complete configuration, the kind that runs through sing-box
+  // IPv6 is off: it has to be refused, not accepted and then cut, or browsers that find IPv6 addresses themselves show "The connection was reset"
+  const six = [await knock('2606:4700::6810:7c60'), await knock('2a00:1450:4001:82f::2004')]; ok('IPv6 is refused at once', six.every(x => x !== 'accepted' && x !== 'silence'), six); ok('while IPv4 passes', await knock('1.1.1.1') === 'accepted');
+  const ff = await firefox(['https://www.google.com/', 'https://www.wikipedia.org/', 'https://www.cloudflare.com/', 'https://blog.cloudflare.com/']); ok('(Firefox is there)', !!ff); for (const [u, e, ms] of ff || []) { console.log('      ' + u + ' ' + ms + ' ms'); ok('Firefox with its own DNS opens ' + u, !e && ms < 15000, [e, ms]); }
   // Windows itself reports a refused UDP packet; Node hides that. Any QUIC server answers this packet of an unknown version.
   const udp = port => { const [r, ms] = ps(`$u = New-Object Net.Sockets.UdpClient; $u.Connect('1.1.1.1', ${port}); $u.Client.ReceiveTimeout = 5000; $q = New-Object byte[] 1200; $q[0] = 0xc0; $q[1] = 0x1a; $q[2] = 0x2a; $q[3] = 0x3a; $q[4] = 0x4a; $q[5] = 8; $q[14] = 8; $w = [Diagnostics.Stopwatch]::StartNew(); [void]$u.Send($q, 1200); $e = $null; try { [void]$u.Receive([ref]$e); 'answer' } catch { $_.Exception.InnerException.SocketErrorCode }; $w.ElapsedMilliseconds`).split(/\s+/); return [r, +ms]; };
   await p.ev(`call('import',{text:${JSON.stringify(JSON.stringify(JSONS[0]))}})`); const plain = await p.until(`S.servers.findIndex(s=>s.name==='Bare ws')+1`, 4000) - 1; ok('(a no-TLS JSON server is there)', plain >= 0); await connect(plain); const bs = await p.ev('S.state'); ok('TUN with a server without TLS', bs.state === 'on' && bs.core === 'sing-box' && bs.ping > 0 && bare() === '204', bs);
